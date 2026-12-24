@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/banner.jpg" alt="WorkBuddy 面板 · Muse 版" width="100%">
+<img src="assets/banner.png" alt="WorkBuddy 面板 · Muse 版" width="100%">
 
 
 # ✨ WorkBuddy 面板 · Muse 版
