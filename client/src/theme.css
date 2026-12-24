@@ -1,0 +1,196 @@
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --text-5xl: 48px;
+  --text-5xl--line-height: 52px;
+}
+
+/* 主题变量：默认值是海蓝浅色；App 按用户选的主题色 + 明暗模式
+   在根节点内联覆盖全部变量（见 App.tsx buildTheme）。 */
+:root {
+  color-scheme: light dark;
+  --bg: #cfe4fb;
+  --surface: rgba(255, 255, 255, 0.55);
+  --text: #0b1b33;
+  --dim: rgba(11, 27, 51, 0.58);
+  --border: rgba(255, 255, 255, 0.65);
+  --accent: #0a84ff;
+  --accent-light: #3da2ff;
+  --accent-dark: #0070e0;
+  --accent-soft: rgba(10, 132, 255, 0.15);
+  --accent-soft-strong: rgba(10, 132, 255, 0.24);
+  --accent2-soft: rgba(120, 90, 255, 0.18);
+  --on-accent: #ffffff;
+  --radius: 28px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+  --glass: rgba(255, 255, 255, 0.5);
+  --glass-strong: rgba(255, 255, 255, 0.74);
+  --glass-soft: rgba(255, 255, 255, 0.34);
+  --glass-line: rgba(255, 255, 255, 0.75);
+  --shadow: 0 18px 44px -18px rgba(10, 60, 140, 0.35), inset 0 1px 0 rgba(255,255,255,.9), inset 0 -1px 0 rgba(255,255,255,.35);
+  --shadow-accent: 0 12px 26px -10px rgba(10, 132, 255, 0.6);
+  --track: rgba(11, 27, 51, 0.09);
+  --divider: rgba(11, 27, 51, 0.1);
+  --overlay: rgba(10, 20, 40, 0.25);
+  --scene-1: rgba(96, 200, 255, 0.75);
+  --scene-2: rgba(196, 160, 255, 0.65);
+  --scene-3: rgba(120, 230, 200, 0.5);
+  --scene-a: #bcd9fb;
+  --scene-b: #d6e7fd;
+  --scene-c: #e6e2fb;
+  --ok: #1da851;
+  --warn: #e07f00;
+  --bad: #e0342b;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b1226;
+    --surface: rgba(255, 255, 255, 0.08);
+    --text: #eef4ff;
+    --dim: rgba(238, 244, 255, 0.62);
+    --border: rgba(255, 255, 255, 0.16);
+    --accent: #409cff;
+    --accent-light: #6db4ff;
+    --accent-dark: #1f7fe8;
+    --accent-soft: rgba(64, 156, 255, 0.22);
+    --accent-soft-strong: rgba(64, 156, 255, 0.32);
+    --accent2-soft: rgba(150, 120, 255, 0.24);
+    --glass: rgba(28, 38, 66, 0.58);
+    --glass-strong: rgba(34, 46, 78, 0.82);
+    --glass-soft: rgba(255, 255, 255, 0.07);
+    --glass-line: rgba(255, 255, 255, 0.2);
+    --shadow: 0 18px 44px -18px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255,255,255,.24), inset 0 -1px 0 rgba(255,255,255,.05);
+    --shadow-accent: 0 12px 26px -12px rgba(64, 156, 255, 0.55);
+    --track: rgba(255, 255, 255, 0.12);
+    --divider: rgba(255, 255, 255, 0.12);
+    --overlay: rgba(0, 0, 0, 0.55);
+    --scene-1: rgba(20, 90, 200, 0.5);
+    --scene-2: rgba(110, 60, 220, 0.42);
+    --scene-3: rgba(0, 150, 140, 0.32);
+    --scene-a: #0a1128;
+    --scene-b: #101a3d;
+    --scene-c: #1a1440;
+    --ok: #30d158;
+    --warn: #ff9f0a;
+    --bad: #ff6961;
+  }
+}
+
+html, body {
+  font-family: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.num { font-variant-numeric: tabular-nums; }
+
+::selection { background: var(--accent-soft-strong); }
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 液态玻璃 */
+.glass {
+  background: linear-gradient(135deg, var(--glass-strong), var(--glass) 55%, var(--glass-soft));
+  -webkit-backdrop-filter: blur(22px) saturate(1.7);
+  backdrop-filter: blur(22px) saturate(1.7);
+  border: 1px solid var(--glass-line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.glass-soft {
+  background: var(--glass-soft);
+  -webkit-backdrop-filter: blur(14px) saturate(1.5);
+  backdrop-filter: blur(14px) saturate(1.5);
+  border: 1px solid var(--glass-line);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.4);
+}
+.glass-btn {
+  background: linear-gradient(180deg, rgba(255,255,255,.5), rgba(255,255,255,.14));
+  -webkit-backdrop-filter: blur(14px) saturate(1.6);
+  backdrop-filter: blur(14px) saturate(1.6);
+  border: 1px solid var(--glass-line);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.7), 0 6px 18px -8px var(--shadow-accent);
+  transition: transform .15s ease, background .15s ease;
+}
+.glass-btn:active { transform: scale(.965); }
+.primary-btn {
+  background: linear-gradient(180deg, var(--accent-light), var(--accent) 55%, var(--accent-dark));
+  color: var(--on-accent);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.5), inset 0 -1px 0 rgba(0,0,0,.18), var(--shadow-accent);
+  transition: transform .15s ease, opacity .15s ease;
+}
+.primary-btn:active { transform: scale(.98); }
+.primary-btn:disabled { opacity: .65; }
+
+.bg-scene {
+  background:
+    radial-gradient(110% 70% at 8% -10%, var(--scene-1), transparent 55%),
+    radial-gradient(90% 60% at 105% 8%, var(--scene-2), transparent 55%),
+    radial-gradient(120% 80% at 50% 115%, var(--scene-3), transparent 60%),
+    linear-gradient(170deg, var(--scene-a) 0%, var(--scene-b) 42%, var(--scene-c) 100%);
+  background-color: var(--bg);
+}
+
+/* 原生取色器：去掉默认边框填充，只留色块 */
+input[type="color"].color-well {
+  -webkit-appearance: none;
+  appearance: none;
+  border: none;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+}
+input[type="color"].color-well::-webkit-color-swatch-wrapper { padding: 0; }
+input[type="color"].color-well::-webkit-color-swatch {
+  border: 1px solid var(--glass-line);
+  border-radius: 14px;
+}
+input[type="color"].color-well::-moz-color-swatch {
+  border: 1px solid var(--glass-line);
+  border-radius: 14px;
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+.spin { animation: spin .9s linear infinite; }
+@keyframes drawer-in { from { transform: translateX(-105%);} to { transform: translateX(0);} }
+.drawer-in { animation: drawer-in .32s cubic-bezier(.32,.72,.24,1); }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+.fade-in { animation: fade-in .25s ease; }
+@keyframes pop-in { from { opacity: 0; transform: translateY(14px) scale(.97);} to { opacity: 1; transform: none;} }
+.pop-in { animation: pop-in .35s cubic-bezier(.32,.72,.24,1); }
+@keyframes toast-in { from { opacity: 0; transform: translateY(10px);} to { opacity: 1; transform: none;} }
+.toast-in { animation: toast-in .25s ease; }
+@media (prefers-reduced-motion: reduce) {
+  .drawer-in, .fade-in, .pop-in, .toast-in { animation: none; }
+  .spin { animation-duration: 2s; }
+}
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2.25rem;
+  }
+}
