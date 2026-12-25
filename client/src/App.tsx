@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Component, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import {
@@ -9,7 +9,7 @@ import {
   Gauge,
   ListChecks,
   Network,
-  Palette,
+  Moon,
   Radar,
   ScrollText,
   ShieldCheck,
@@ -24,7 +24,6 @@ type Any = any;
 
 const LS_BASE = "wb_panel_base";
 const LS_KEY = "wb_panel_key";
-const LS_THEME_COLOR = "wb_theme_color";
 const LS_THEME_MODE = "wb_theme_mode";
 const LS_LANG = "wb_lang";
 
@@ -33,174 +32,54 @@ type Lang = "zh" | "en";
 let LANG: Lang = "zh";
 const t = (zh: string, en: string): string => (LANG === "zh" ? zh : en);
 
-/* ── 主题色 ────────────────────────────────────────────── */
+/* ── 明暗模式（无主题色，强调色固定系统蓝） ─────────────── */
 type ThemeMode = "auto" | "light" | "dark";
-const DEFAULT_COLOR = "#0a84ff";
-const PRESET_COLORS: { nameZh: string; nameEn: string; hex: string }[] = [
-  { nameZh: "海蓝", nameEn: "Blue", hex: "#0a84ff" },
-  { nameZh: "靛蓝", nameEn: "Indigo", hex: "#5e5ce6" },
-  { nameZh: "紫罗兰", nameEn: "Violet", hex: "#bf5af2" },
-  { nameZh: "樱粉", nameEn: "Pink", hex: "#ff6482" },
-  { nameZh: "玫红", nameEn: "Rose", hex: "#e8325f" },
-  { nameZh: "橙", nameEn: "Orange", hex: "#ff7a1a" },
-  { nameZh: "蜂蜜", nameEn: "Amber", hex: "#e6a817" },
-  { nameZh: "翡翠", nameEn: "Emerald", hex: "#0fa968" },
-  { nameZh: "青", nameEn: "Teal", hex: "#00a8c5" },
-  { nameZh: "石墨", nameEn: "Graphite", hex: "#5b6b7f" },
-];
 
-function parseHex(input: string): string | null {
-  const s = input.trim().replace(/^#/, "");
-  if (/^[0-9a-fA-F]{3}$/.test(s)) {
-    return `#${s.split("").map((c) => c + c).join("")}`.toLowerCase();
-  }
-  if (/^[0-9a-fA-F]{6}$/.test(s)) return `#${s}`.toLowerCase();
-  return null;
-}
-function hexToRgb(hex: string): [number, number, number] {
-  const n = parseInt(hex.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-function rgbToHex(r: number, g: number, b: number): string {
-  const c = (v: number) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, "0");
-  return `#${c(r)}${c(g)}${c(b)}`;
-}
-function mix(hex: string, target: string, amt: number): string {
-  const [r1, g1, b1] = hexToRgb(hex);
-  const [r2, g2, b2] = hexToRgb(target);
-  return rgbToHex(r1 + (r2 - r1) * amt, g1 + (g2 - g1) * amt, b1 + (b2 - b1) * amt);
-}
-function rgba(hex: string, a: number): string {
-  const [r, g, b] = hexToRgb(hex);
-  return `rgba(${r}, ${g}, ${b}, ${a})`;
-}
-function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
-  r /= 255; g /= 255; b /= 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const l = (max + min) / 2;
-  if (max === min) return [0, 0, l];
-  const d = max - min;
-  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-  let h = 0;
-  if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
-  else if (max === g) h = ((b - r) / d + 2) * 60;
-  else h = ((r - g) / d + 4) * 60;
-  return [h, s, l];
-}
-function hslToHex(h: number, s: number, l: number): string {
-  h = ((h % 360) + 360) % 360;
-  const c = (1 - Math.abs(2 * l - 1)) * s;
-  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
-  const m = l - c / 2;
-  const [r, g, b] =
-    h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x]
-    : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
-  return rgbToHex((r + m) * 255, (g + m) * 255, (b + m) * 255);
-}
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
-
-/* 把用户选的颜色校准成可读的强调色：浅色压暗、深色提亮，
-   灰调色（石墨等）不强行加饱和。 */
-function adjustAccent(hex: string, dark: boolean): string {
-  const [r, g, b] = hexToRgb(hex);
-  const [h, s, l] = rgbToHsl(r, g, b);
-  if (dark) {
-    const s2 = s < 0.25 ? s : clamp(s, 0.45, 0.92);
-    return hslToHex(h, s2, clamp(l, 0.6, 0.72));
-  }
-  const s2 = s < 0.25 ? s : clamp(s, 0.45, 0.95);
-  return hslToHex(h, s2, clamp(l, 0.34, 0.52));
-}
-function shiftHue(hex: string, deg: number): string {
-  const [r, g, b] = hexToRgb(hex);
-  const [h, s, l] = rgbToHsl(r, g, b);
-  return hslToHex(h + deg, s, l);
-}
-function luminance(hex: string): number {
-  const [r, g, b] = hexToRgb(hex).map((v) => {
-    const c = v / 255;
-    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-  }) as [number, number, number];
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-function onColorFor(hex: string): string {
-  const lum = luminance(hex);
-  const contrastWhite = 1.05 / (lum + 0.05);
-  const contrastDark = (lum + 0.05) / 0.06;
-  return contrastWhite >= contrastDark ? "#ffffff" : "#10131a";
-}
-
-/* 由主题色 + 明暗派生全站变量。 */
-function buildTheme(color: string, dark: boolean): { vars: CSSProperties; accent: string; bg: string } {
-  const accent = adjustAccent(color, dark);
-  const accent2 = shiftHue(accent, 48);
-  const accent3 = shiftHue(accent, -42);
+/* iOS 系统扁平风：骨架黑白灰（浅 #F2F2F7+白卡 / 深纯黑+#1C1C1E），
+   强调色固定 iOS 系统蓝，只作链接/主按钮/波浪点缀。 */
+function buildTheme(dark: boolean): { vars: CSSProperties; accent: string; bg: string } {
+  const accent = dark ? "#0a84ff" : "#007aff";
   const vars: Record<string, string> = dark
     ? {
-        "--bg": mix(color, "#000000", 0.84),
-        "--surface": "rgba(255, 255, 255, 0.08)",
-        "--text": mix(accent, "#ffffff", 0.9),
-        "--dim": rgba(mix(accent, "#ffffff", 0.9), 0.62),
-        "--border": "rgba(255, 255, 255, 0.16)",
+        "--bg": "#000000",
+        "--surface": "#1c1c1e",
+        "--fill": "rgba(120, 120, 128, 0.24)",
+        "--fill-strong": "rgba(120, 120, 128, 0.36)",
+        "--selected": "rgba(120, 120, 128, 0.32)",
+        "--thumb": "#636366",
+        "--text": "#ffffff",
+        "--dim": "rgba(235, 235, 245, 0.6)",
+        "--border": "rgba(84, 84, 88, 0.4)",
+        "--divider": "rgba(84, 84, 88, 0.4)",
         "--accent": accent,
-        "--accent-light": mix(accent, "#ffffff", 0.2),
-        "--accent-dark": mix(accent, "#000000", 0.14),
-        "--accent-soft": rgba(accent, 0.22),
-        "--accent-soft-strong": rgba(accent, 0.34),
-        "--accent2-soft": rgba(accent2, 0.26),
-        "--on-accent": onColorFor(accent),
-        "--glass": rgba(mix(color, "#000000", 0.7), 0.58),
-        "--glass-strong": rgba(mix(color, "#000000", 0.6), 0.82),
-        "--glass-soft": "rgba(255, 255, 255, 0.07)",
-        "--glass-line": "rgba(255, 255, 255, 0.2)",
-        "--shadow": "0 18px 44px -18px rgba(0,0,0,.72), inset 0 1px 0 rgba(255,255,255,.24), inset 0 -1px 0 rgba(255,255,255,.05)",
-        "--shadow-accent": `0 12px 26px -12px ${rgba(accent, 0.55)}`,
-        "--track": "rgba(255, 255, 255, 0.12)",
-        "--divider": "rgba(255, 255, 255, 0.12)",
-        "--overlay": "rgba(0, 0, 0, 0.55)",
-        "--scene-1": rgba(accent, 0.42),
-        "--scene-2": rgba(accent2, 0.34),
-        "--scene-3": rgba(accent3, 0.26),
-        "--scene-a": mix(color, "#000000", 0.88),
-        "--scene-b": mix(color, "#000000", 0.79),
-        "--scene-c": mix(shiftHue(color, 48), "#000000", 0.82),
+        "--accent-soft": "rgba(10, 132, 255, 0.18)",
+        "--on-accent": "#ffffff",
+        "--track": "rgba(120, 120, 128, 0.32)",
+        "--overlay": "rgba(0, 0, 0, 0.32)",
         "--ok": "#30d158",
         "--warn": "#ff9f0a",
-        "--bad": "#ff6961",
+        "--bad": "#ff453a",
         colorScheme: "dark",
       }
     : {
-        "--bg": mix(color, "#ffffff", 0.8),
-        "--surface": "rgba(255, 255, 255, 0.55)",
-        "--text": mix(color, "#000000", 0.84),
-        "--dim": rgba(mix(color, "#000000", 0.84), 0.58),
-        "--border": "rgba(255, 255, 255, 0.65)",
+        "--bg": "#f2f2f7",
+        "--surface": "#ffffff",
+        "--fill": "rgba(120, 120, 128, 0.12)",
+        "--fill-strong": "rgba(120, 120, 128, 0.2)",
+        "--selected": "rgba(120, 120, 128, 0.16)",
+        "--thumb": "#ffffff",
+        "--text": "#000000",
+        "--dim": "rgba(60, 60, 67, 0.6)",
+        "--border": "rgba(60, 60, 67, 0.12)",
+        "--divider": "rgba(60, 60, 67, 0.12)",
         "--accent": accent,
-        "--accent-light": mix(accent, "#ffffff", 0.24),
-        "--accent-dark": mix(accent, "#000000", 0.16),
-        "--accent-soft": rgba(accent, 0.15),
-        "--accent-soft-strong": rgba(accent, 0.26),
-        "--accent2-soft": rgba(accent2, 0.18),
-        "--on-accent": onColorFor(accent),
-        "--glass": rgba(mix(color, "#ffffff", 0.92), 0.5),
-        "--glass-strong": rgba(mix(color, "#ffffff", 0.94), 0.74),
-        "--glass-soft": rgba(mix(color, "#ffffff", 0.86), 0.36),
-        "--glass-line": "rgba(255, 255, 255, 0.75)",
-        "--shadow": `0 18px 44px -18px ${rgba(accent, 0.38)}, inset 0 1px 0 rgba(255,255,255,.9), inset 0 -1px 0 rgba(255,255,255,.35)`,
-        "--shadow-accent": `0 12px 26px -10px ${rgba(accent, 0.6)}`,
-        "--track": rgba(mix(color, "#000000", 0.84), 0.09),
-        "--divider": rgba(mix(color, "#000000", 0.84), 0.1),
-        "--overlay": "rgba(10, 20, 40, 0.25)",
-        "--scene-1": rgba(accent, 0.55),
-        "--scene-2": rgba(accent2, 0.45),
-        "--scene-3": rgba(accent3, 0.38),
-        "--scene-a": mix(color, "#ffffff", 0.7),
-        "--scene-b": mix(color, "#ffffff", 0.85),
-        "--scene-c": mix(shiftHue(color, 48), "#ffffff", 0.85),
-        "--ok": "#1da851",
-        "--warn": "#e07f00",
-        "--bad": "#e0342b",
+        "--accent-soft": "rgba(0, 122, 255, 0.12)",
+        "--on-accent": "#ffffff",
+        "--track": "rgba(120, 120, 128, 0.16)",
+        "--overlay": "rgba(0, 0, 0, 0.16)",
+        "--ok": "#34c759",
+        "--warn": "#ff9500",
+        "--bad": "#ff3b30",
         colorScheme: "light",
       };
   return { vars: vars as CSSProperties, accent, bg: vars["--bg"]! };
@@ -214,15 +93,15 @@ const SECTIONS: { id: string; labelZh: string; labelEn: string; groupZh: string;
   { id: "balhist", labelZh: "余额趋势", labelEn: "Balance Trend", groupZh: "概览与资源", groupEn: "Overview & Resources", icon: TrendingUp, color: "#34c759" },
   { id: "tasks", labelZh: "任务中心", labelEn: "Tasks", groupZh: "概览与资源", groupEn: "Overview & Resources", icon: ListChecks, color: "#ff2d55" },
   { id: "models", labelZh: "模型与档位", labelEn: "Models & Tiers", groupZh: "模型与路由", groupEn: "Models & Routing", icon: Cpu, color: "#af52de" },
-  { id: "modelRules", labelZh: "模型规则", labelEn: "Model Rules", groupZh: "模型与路由", groupEn: "Models & Routing", icon: ShieldCheck, color: "#0096a8" },
-  { id: "modelLimits", labelZh: "限流映射", labelEn: "Rate Limits", groupZh: "模型与路由", groupEn: "Models & Routing", icon: Gauge, color: "#636366" },
+  { id: "modelRules", labelZh: "模型规则", labelEn: "Model Rules", groupZh: "模型与路由", groupEn: "Models & Routing", icon: ShieldCheck, color: "#30b0c7" },
+  { id: "modelLimits", labelZh: "限流映射", labelEn: "Rate Limits", groupZh: "模型与路由", groupEn: "Models & Routing", icon: Gauge, color: "#8e8e93" },
   { id: "quotascan", labelZh: "额度扫描", labelEn: "Quota Scan", groupZh: "模型与路由", groupEn: "Models & Routing", icon: Radar, color: "#32ade6" },
-  { id: "proxies", labelZh: "代理池", labelEn: "Proxies", groupZh: "模型与路由", groupEn: "Models & Routing", icon: Network, color: "#00a896" },
-  { id: "logs", labelZh: "运行日志", labelEn: "Logs", groupZh: "监控与配置", groupEn: "Monitoring & Config", icon: ScrollText, color: "#8e8e93" },
+  { id: "proxies", labelZh: "代理池", labelEn: "Proxies", groupZh: "模型与路由", groupEn: "Models & Routing", icon: Network, color: "#00c7be" },
+  { id: "logs", labelZh: "运行日志", labelEn: "Logs", groupZh: "监控与配置", groupEn: "Monitoring & Config", icon: ScrollText, color: "#636366" },
   { id: "service", labelZh: "服务状态", labelEn: "Service", groupZh: "监控与配置", groupEn: "Monitoring & Config", icon: Activity, color: "#ff3b30" },
 ];
 
-const ACC_COLORS = ["#0a84ff", "#ff9f0a", "#30d158", "#bf5af2", "#ff6482", "#64d2ff", "#ffd60a", "#5e5ce6"];
+const ACC_COLORS = ["#007aff", "#ff9500", "#34c759", "#af52de", "#ff2d55", "#32ade6", "#ffcc00", "#5856d6"];
 
 function Icon({ d, size = 18, sw = 1.5 }: { d: string; size?: number; sw?: number }) {
   return (
@@ -273,14 +152,14 @@ const signed = (v: number): string => `${v > 0 ? "+" : ""}${fmt(v)}`;
 
 function Chip({ tone, children }: { tone: "ok" | "warn" | "bad" | "dim" | "blue"; children: ReactNode }) {
   const colors: Record<string, { background: string; color: string }> = {
-    ok: { background: "rgba(48,209,88,.18)", color: "var(--ok)" },
-    warn: { background: "rgba(255,159,10,.18)", color: "var(--warn)" },
-    bad: { background: "rgba(255,69,58,.16)", color: "var(--bad)" },
-    dim: { background: "rgba(127,140,160,.16)", color: "var(--dim)" },
+    ok: { background: "rgba(52,199,89,.15)", color: "var(--ok)" },
+    warn: { background: "rgba(255,149,0,.15)", color: "var(--warn)" },
+    bad: { background: "rgba(255,59,48,.13)", color: "var(--bad)" },
+    dim: { background: "var(--fill)", color: "var(--dim)" },
     blue: { background: "var(--accent-soft)", color: "var(--accent)" },
   };
   return (
-    <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap" style={colors[tone]}>
+    <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap" style={colors[tone]}>
       {children}
     </span>
   );
@@ -288,10 +167,10 @@ function Chip({ tone, children }: { tone: "ok" | "warn" | "bad" | "dim" | "blue"
 
 function Card({ title, sub, right, children }: { title: string; sub?: string; right?: ReactNode; children: ReactNode }) {
   return (
-    <section className="glass p-4 sm:p-5">
+    <section className="card p-5">
       <div className="mb-3 flex items-start justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold tracking-tight">{title}</h2>
+          <h2 className="text-[17px] font-semibold tracking-tight">{title}</h2>
           {sub ? <p className="mt-0.5 text-[13px] text-[var(--dim)]">{sub}</p> : null}
         </div>
         {right}
@@ -321,8 +200,8 @@ function KV({ rows }: { rows: [string, ReactNode][] }) {
 function Bar({ value, max, color }: { value: number; max: number; color: string }) {
   const pct = max > 0 ? Math.max(2, Math.min(100, (value / max) * 100)) : 0;
   return (
-    <div className="h-2 overflow-hidden rounded-full bg-[var(--track)]">
-      <div className="h-full rounded-full transition-all duration-500" style={{ width: `${pct}%`, background: `linear-gradient(90deg, color-mix(in srgb, ${color} 60%, transparent), ${color})` }} />
+    <div className="h-1 overflow-hidden rounded-full bg-[var(--track)]">
+      <div className="h-full rounded-full transition-all duration-500" style={{ width: `${pct}%`, background: color }} />
     </div>
   );
 }
@@ -345,8 +224,7 @@ function smoothPath(pts: { x: number; y: number }[]): string {
   return d;
 }
 
-function WaveChart({ values, height = 110, color = "var(--accent)", fill = true, fillOpacity = 0.38 }: { values: number[]; height?: number; color?: string; fill?: boolean; fillOpacity?: number }) {
-  const gid = useId().replace(/[^a-zA-Z0-9]/g, "");
+function WaveChart({ values, height = 110, color = "var(--accent)", fill = true, fillOpacity = 0.05 }: { values: number[]; height?: number; color?: string; fill?: boolean; fillOpacity?: number }) {
   const W = 640;
   const H = height;
   if (values.length < 2) return <Empty text={t("暂无趋势数据", "No trend data yet")} />;
@@ -362,14 +240,8 @@ function WaveChart({ values, height = 110, color = "var(--accent)", fill = true,
   const line = smoothPath(pts);
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ height }} preserveAspectRatio="none" role="img" aria-label={t("合计积分波浪走势", "Total credits wave trend")}>
-      <defs>
-        <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" style={{ stopColor: color }} stopOpacity={fillOpacity} />
-          <stop offset="100%" style={{ stopColor: color }} stopOpacity="0.02" />
-        </linearGradient>
-      </defs>
-      {fill ? <path d={`${line} L ${W - 4} ${H} L 4 ${H} Z`} fill={`url(#${gid})`} /> : null}
-      <path d={line} fill="none" style={{ stroke: color }} strokeWidth="3" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+      {fill ? <path d={`${line} L ${W - 4} ${H} L 4 ${H} Z`} style={{ fill: color }} fillOpacity={fillOpacity} /> : null}
+      <path d={line} fill="none" style={{ stroke: color }} strokeWidth="1.5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
     </svg>
   );
 }
@@ -409,9 +281,6 @@ export function App() {
   const [showCreds, setShowCreds] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [showTheme, setShowTheme] = useState(false);
-  const [themeColor, setThemeColor] = useState(
-    () => parseHex(localStorage.getItem(LS_THEME_COLOR) ?? "") ?? DEFAULT_COLOR,
-  );
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
     const m = localStorage.getItem(LS_THEME_MODE);
     return m === "light" || m === "dark" ? m : "auto";
@@ -422,7 +291,7 @@ export function App() {
   const [lang, setLang] = useState<Lang>(() => (localStorage.getItem(LS_LANG) === "en" ? "en" : "zh"));
   LANG = lang;
   const dark = themeMode === "dark" || (themeMode === "auto" && systemDark);
-  const theme = useMemo(() => buildTheme(themeColor, dark), [themeColor, dark]);
+  const theme = useMemo(() => buildTheme(dark), [dark]);
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
@@ -430,12 +299,12 @@ export function App() {
     return () => mq.removeEventListener("change", onChange);
   }, []);
   // appliedRef：服务端设置已成功读回并应用。读失败不置位，后续重试成功还能恢复，
-  // 不能像旧版那样一次失败就永久放弃恢复（主题色变回默认就是这么来的）。
+  // 不能像旧版那样一次失败就永久放弃恢复。
   const appliedRef = useRef(false);
   const dirtyPrefsRef = useRef(false); // 用户在恢复完成前改了外观/语言，以用户为准
   const credsDirtyRef = useRef(false); // 用户已手动填了地址密码，不被迟到的恢复覆盖
   const prefTimer = useRef<number | undefined>(undefined);
-  const pendingPrefsRef = useRef<{ themeColor: string; themeMode: ThemeMode; lang: Lang } | null>(null);
+  const pendingPrefsRef = useRef<{ themeMode: ThemeMode; lang: Lang } | null>(null);
   const prefFailToastAt = useRef(0);
   const flushPrefs = () => {
     const p = pendingPrefsRef.current;
@@ -465,21 +334,19 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
-    localStorage.setItem(LS_THEME_COLOR, themeColor);
     localStorage.setItem(LS_THEME_MODE, themeMode);
     localStorage.setItem(LS_LANG, lang);
     document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
     document.documentElement.style.colorScheme = dark ? "dark" : "light";
     document.body.style.backgroundColor = theme.bg;
     if (appliedRef.current || dirtyPrefsRef.current) {
-      // 防抖落库（取色器拖动会连发），关页面时 pagehide 立即补发，不丢最后一次。
-      pendingPrefsRef.current = { themeColor, themeMode, lang };
+      // 防抖落库，关页面时 pagehide 立即补发，不丢最后一次。
+      pendingPrefsRef.current = { themeMode, lang };
       window.clearTimeout(prefTimer.current);
       prefTimer.current = window.setTimeout(flushPrefs, 400);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [themeColor, themeMode, lang, dark, theme.bg]);
-  const pickThemeColor = (hex: string) => { dirtyPrefsRef.current = true; setThemeColor(hex); };
+  }, [themeMode, lang, dark, theme.bg]);
   const pickThemeMode = (m: ThemeMode) => { dirtyPrefsRef.current = true; setThemeMode(m); };
   const pickLang = (l: Lang) => { dirtyPrefsRef.current = true; setLang(l); };
 
@@ -508,7 +375,7 @@ export function App() {
     appliedRef.current = true;
     const localBase = localStorage.getItem(LS_BASE) ?? "";
     const localKey = localStorage.getItem(LS_KEY) ?? "";
-    const migrate: { base?: string; key?: string; themeColor?: string; themeMode?: ThemeMode; lang?: Lang } = {};
+    const migrate: { base?: string; key?: string; themeMode?: ThemeMode; lang?: Lang } = {};
     if (!credsDirtyRef.current) {
       if (sv.base && sv.key) {
         setBase(sv.base);
@@ -526,13 +393,9 @@ export function App() {
     }
     if (dirtyPrefsRef.current) {
       // 用户已先改了外观/语言：把当前选择落库，不被服务端旧值覆盖。
-      migrate.themeColor = themeColor;
       migrate.themeMode = themeMode;
       migrate.lang = lang;
     } else {
-      const svColor = parseHex(sv.themeColor);
-      if (svColor) setThemeColor(svColor);
-      else migrate.themeColor = themeColor;
       if (sv.themeMode === "light" || sv.themeMode === "dark" || sv.themeMode === "auto") setThemeMode(sv.themeMode);
       else migrate.themeMode = themeMode;
       if (sv.lang === "zh" || sv.lang === "en") setLang(sv.lang);
@@ -733,33 +596,29 @@ export function App() {
   };
 
   return (
-    <div className="bg-scene min-h-screen text-[var(--text)]" style={theme.vars}>
-      <SafeAreaTopScrim backgroundColor="transparent" />
+    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]" style={theme.vars}>
+      <SafeAreaTopScrim variant="solid" backgroundColor={theme.bg} />
       <main className="mx-auto w-full max-w-3xl px-4 pt-3 pb-16 sm:px-5">
         {/* 顶栏：顶部留白用 main 的 pt-3（与 sticky top-3 一致），
             不能用顶栏 mt，外边距会塌陷到背景外导致静止时贴顶 */}
         <div
-          className="glass sticky top-3 z-30 flex items-center gap-2 py-2 pr-2 pl-2"
-          style={{ borderRadius: 22 }}
+          className="card sticky top-3 z-30 flex items-center gap-2 py-2 pr-2 pl-2"
+          style={{ borderRadius: 20 }}
         >
           <button
             type="button"
             aria-label={t("打开侧边栏", "Open sidebar")}
             onClick={() => setDrawer(true)}
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[13px] text-[var(--text)] transition active:scale-95"
-            style={{
-              background: "linear-gradient(160deg, var(--accent-soft-strong), var(--accent2-soft))",
-              border: "1px solid var(--glass-line)",
-              boxShadow: "inset 0 1px 0 rgba(255,255,255,.7)",
-            }}
+            style={{ background: "var(--fill)" }}
           >
             <Icon d="M2.5 4.5h11M2.5 8h7.5M2.5 11.5h11" size={16} sw={1.9} />
           </button>
           <button type="button" aria-label={t("回到主页开头", "Back to top")} onClick={backToTop} className="min-w-0 flex-1 text-left">
             <div className="flex items-baseline gap-2">
-              <span className="truncate text-[15px] leading-tight font-extrabold tracking-tight">{t("WorkBuddy 面板", "WorkBuddy")}</span>
+              <span className="truncate text-[15px] leading-tight font-semibold tracking-tight">{t("WorkBuddy 面板", "WorkBuddy")}</span>
               <span
-                className="shrink-0 rounded-full px-2 py-px text-[11px] leading-4 font-bold"
+                className="shrink-0 rounded-full px-2 py-px text-[11px] leading-4 font-semibold"
                 style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
               >
                 {currentLabel}
@@ -769,10 +628,7 @@ export function App() {
               <span
                 aria-hidden
                 className="h-1.5 w-1.5 shrink-0 rounded-full"
-                style={{
-                  background: refreshing ? "var(--warn)" : data?.ok ? "var(--ok)" : "var(--dim)",
-                  boxShadow: data?.ok && !refreshing ? "0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent)" : undefined,
-                }}
+                style={{ background: refreshing ? "var(--warn)" : data?.ok ? "var(--ok)" : "var(--dim)" }}
               />
               <span className="num truncate">
                 {refreshing
@@ -784,7 +640,7 @@ export function App() {
             </div>
           </button>
           <div
-            className="glass-soft flex shrink-0 items-center rounded-full p-0.5"
+            className="cell flex shrink-0 items-center rounded-full p-0.5"
             role="group"
             aria-label={t("语言切换", "Language")}
           >
@@ -795,10 +651,10 @@ export function App() {
                 aria-label={l === "zh" ? "切换到中文" : "Switch to English"}
                 aria-pressed={lang === l}
                 onClick={() => pickLang(l)}
-                className="flex h-8 min-w-7 items-center justify-center rounded-full px-1 text-[12.5px] font-bold transition active:scale-95"
+                className="flex h-8 min-w-7 items-center justify-center rounded-full px-1 text-[12.5px] font-semibold transition active:scale-95"
                 style={
                   lang === l
-                    ? { background: "linear-gradient(180deg, var(--accent-light), var(--accent))", color: "var(--on-accent)", boxShadow: "inset 0 1px 0 rgba(255,255,255,.5), var(--shadow-accent)" }
+                    ? { background: "var(--thumb)", color: "var(--text)" }
                     : { color: "var(--dim)" }
                 }
               >
@@ -811,35 +667,49 @@ export function App() {
             aria-label={t("回到顶部", "Back to top")}
             title={t("回到顶部", "Back to top")}
             onClick={backToTop}
-            className="glass-soft flex h-9 w-9 shrink-0 items-center justify-center rounded-[13px] transition active:scale-95"
+            className="cell flex h-9 w-9 shrink-0 items-center justify-center rounded-[13px] transition active:scale-95"
           >
             <Icon d="M8 12.6V3.6M4.4 6.8 8 3.2l3.6 3.6" size={15} sw={1.9} />
           </button>
         </div>
 
         {panelError && !(data && !data.ok && data.errorKind === "auth") ? (
-          <div className="glass pop-in mt-3 p-4 text-center" role="alert">
+          <div className="card pop-in mt-3 p-4 text-center" role="alert">
             <p className="font-semibold text-[var(--bad)]">{panelError}</p>
             <div className="mt-3 flex justify-center gap-2">
-              <button type="button" onClick={() => void panel.refetch()} className="primary-btn rounded-full px-5 py-2 text-sm font-bold">{t("重试", "Retry")}</button>
-              <button type="button" onClick={() => setShowCreds(true)} className="glass-btn rounded-full px-5 py-2 text-sm font-semibold">{t("改地址密码", "Edit address & password")}</button>
+              <button type="button" onClick={() => void panel.refetch()} className="btn-gray rounded-full px-4 py-1.5 text-sm font-medium" style={{ color: "var(--accent)" }}>{t("重试", "Retry")}</button>
+              <button type="button" onClick={() => setShowCreds(true)} className="btn-gray rounded-full px-4 py-1.5 text-sm font-medium">{t("改地址密码", "Edit address & password")}</button>
             </div>
           </div>
         ) : null}
 
         {/* 主卡：合计 + 健康环 + 波浪 */}
-        <section className="glass mt-3 p-4 sm:p-5" aria-label={t("合计积分", "Total credits")}>
-          <div className="flex items-center gap-4">
-            <HealthRing healthy={healthy} total={totalAcc} color={theme.accent} />
+        <section className="card mt-3 p-5" aria-label={t("合计积分", "Total credits")}>
+          <div className="flex items-center justify-between gap-3">
+            <div className="text-[13px] text-[var(--dim)]">{totalAcc > 0 ? t(`${totalAcc} 号合计积分`, `Total credits · ${totalAcc} accounts`) : t("合计积分", "Total credits")}</div>
+            <button
+              type="button"
+              disabled={refreshing || !base}
+              onClick={() => void panel.refetch()}
+              aria-label={t("刷新", "Refresh")}
+              className="btn-gray flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-medium disabled:opacity-50"
+            >
+              <span className={refreshing ? "spin inline-flex" : "inline-flex"}>
+                <Icon d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 1.8v2.7h-2.7" size={13} sw={1.8} />
+              </span>
+              {refreshing ? t(`刷新中 ${refreshSecs} 秒`, `Refreshing ${refreshSecs}s`) : t("刷新", "Refresh")}
+            </button>
+          </div>
+          <div className="mt-3 flex items-center gap-4">
+            <HealthRing healthy={healthy} total={totalAcc} color="var(--ok)" />
             <div className="min-w-0 flex-1">
-              <div className="text-[13px] font-medium text-[var(--dim)]">{totalAcc > 0 ? t(`${totalAcc} 号合计积分`, `Total credits · ${totalAcc} accounts`) : t("合计积分", "Total credits")}</div>
-              <div className="num text-[44px] leading-none font-extrabold tracking-tight sm:text-[54px]">
+              <div className="num text-[34px] leading-none font-semibold tracking-tight sm:text-[38px]">
                 {panel.isPending && base ? "…" : fmt(total)}
               </div>
               <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                 {todayChange !== null ? (
                   <span>
-                    {t("今日", "Today")} <b className="num" style={{ color: todayChange < 0 ? "var(--bad)" : "var(--ok)" }}>{signed(todayChange)}</b>
+                    {t("今日", "Today")} <span className="num font-semibold" style={{ color: todayChange < 0 ? "var(--bad)" : "var(--ok)" }}>{signed(todayChange)}</span>
                   </span>
                 ) : null}
                 <span className="text-[var(--dim)]">{t("签到", "Check-in")} {checkedIn}/{totalAcc || accounts.length}</span>
@@ -853,35 +723,25 @@ export function App() {
               <span className="num">{t("低", "Low")} {fmt(Math.min(...wave))} · {t("高", "High")} {fmt(Math.max(...wave))}</span>
             ) : null}
           </div>
-          <WaveChart values={wave} height={104} color={theme.accent} fillOpacity={dark ? 0.26 : 0.38} />
-          <button
-            type="button"
-            disabled={refreshing || !base}
-            onClick={() => void panel.refetch()}
-            aria-label={t("刷新", "Refresh")}
-            className="primary-btn mt-2 flex w-full items-center justify-center gap-2 rounded-full py-3.5 text-base font-bold"
-          >
-            <span className={refreshing ? "spin inline-flex" : "inline-flex"}>
-              <Icon d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 1.8v2.7h-2.7" size={16} sw={1.8} />
-            </span>
-            {refreshing ? t(`刷新中… ${refreshSecs} 秒`, `Refreshing… ${refreshSecs}s`) : t("刷新", "Refresh")}
-          </button>
-          <p className="mt-2 text-center text-xs text-[var(--dim)]">
+          <WaveChart values={wave} height={84} color={theme.accent} fillOpacity={0.05} />
+          <p className="mt-1.5 text-xs text-[var(--dim)]">
             {refreshing ? t("接口直连拉取中…", "Pulling via API…") : filling ? t("核心数据已到，其余板块补齐中…", "Core data in — loading remaining sections…") : data?.ok ? t(`接口直连 · 本次用时 ${(data.elapsedMs / 1000).toFixed(1)} 秒${Object.keys(data.sectionErrors).length ? ` · ${Object.keys(data.sectionErrors).length} 个板块没拉到，点刷新重试` : ""}`, `Direct API · ${(data.elapsedMs / 1000).toFixed(1)}s${Object.keys(data.sectionErrors).length ? ` · ${Object.keys(data.sectionErrors).length} sections missing — tap Refresh` : ""}`) : t("点刷新接口直连拉取全部数据", "Tap Refresh to pull everything via the API")}
           </p>
         </section>
 
         {/* 板块内容 */}
         <div ref={sectionRef} className="mt-3 flex flex-col gap-3" key={section}>
-          <SectionBody
-            section={section}
-            S={S}
-            accounts={accounts}
-            loading={panel.isPending && !!base}
-            runOp={runOp}
-            opPending={op.isPending}
-            sectionErrors={data?.sectionErrors ?? {}}
-          />
+          <SectionBoundary key={section}>
+            <SectionBody
+              section={section}
+              S={S}
+              accounts={accounts}
+              loading={panel.isPending && !!base}
+              runOp={runOp}
+              opPending={op.isPending}
+              sectionErrors={data?.sectionErrors ?? {}}
+            />
+          </SectionBoundary>
         </div>
 
         <footer className="mt-6 pb-safe text-center text-xs leading-relaxed text-[var(--dim)]">
@@ -894,14 +754,14 @@ export function App() {
       {/* 侧边栏抽屉 */}
       {drawer ? (
         <div className="fixed inset-0 z-40">
-          <button type="button" aria-label={t("关闭侧边栏", "Close sidebar")} className="fade-in absolute inset-0 backdrop-blur-[2px]" style={{ background: "var(--overlay)" }} onClick={() => setDrawer(false)} />
-          <aside className="glass drawer-in absolute top-2 bottom-2 left-2 flex w-[272px] max-w-[84vw] flex-col p-3" aria-label={t("侧边栏", "Sidebar")}>
+          <button type="button" aria-label={t("关闭侧边栏", "Close sidebar")} className="fade-in absolute inset-0 z-0" style={{ background: "var(--overlay)" }} onClick={() => setDrawer(false)} />
+          <aside className="drawer-in absolute inset-y-0 left-0 z-10 flex w-[272px] max-w-[84vw] flex-col border-r border-[var(--divider)] bg-[var(--surface)] px-3 pt-3 pb-safe-offset-3" style={{ boxShadow: "none" }} aria-label={t("侧边栏", "Sidebar")}>
             <div className="flex items-center justify-between px-1.5 pt-1 pb-2">
               <div>
-                <div className="text-base font-extrabold">{t("WorkBuddy 面板", "WorkBuddy Panel")}</div>
+                <div className="text-base font-semibold">{t("WorkBuddy 面板", "WorkBuddy Panel")}</div>
                 <div className="text-xs text-[var(--dim)]">{healthy}/{totalAcc} {t("健康", "healthy")} · {t("合计", "Total")} <span className="num">{fmt(total)}</span></div>
               </div>
-              <button type="button" aria-label={t("关闭", "Close")} onClick={() => setDrawer(false)} className="glass-btn flex h-9 w-9 items-center justify-center rounded-full">
+              <button type="button" aria-label={t("关闭", "Close")} onClick={() => setDrawer(false)} className="btn-gray flex h-9 w-9 items-center justify-center rounded-full">
                 <Icon d="M4 4l8 8M12 4l-8 8" size={15} />
               </button>
             </div>
@@ -912,7 +772,7 @@ export function App() {
                 { zh: "监控与配置", en: "Monitoring & Config" },
               ].map((group) => (
                 <div key={group.zh} className="mb-1">
-                  <div className="px-2.5 pt-1.5 pb-0.5 text-xs font-bold tracking-wide text-[var(--dim)]">{t(group.zh, group.en)}</div>
+                  <div className="px-2.5 pt-1.5 pb-0.5 text-xs font-semibold tracking-wide text-[var(--dim)]">{t(group.zh, group.en)}</div>
                   {SECTIONS.filter((s) => s.groupZh === group.zh).map((s) => (
                     <button
                       key={s.id}
@@ -920,20 +780,15 @@ export function App() {
                       aria-label={t(s.labelZh, s.labelEn)}
                       aria-current={section === s.id ? "page" : undefined}
                       onClick={() => goSection(s.id)}
-                      className="flex w-full items-center gap-2.5 rounded-2xl px-2.5 py-[7px] text-left text-[15px] font-semibold transition-colors"
+                      className="flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-[5px] text-left text-[15px] transition-colors"
                       style={
-                        section === s.id
-                          ? { background: "linear-gradient(180deg, var(--accent-light), var(--accent))", color: "var(--on-accent)", boxShadow: "inset 0 1px 0 rgba(255,255,255,.5), var(--shadow-accent)" }
-                          : undefined
+                        section === s.id ? { background: "var(--selected)" } : undefined
                       }
                     >
                       <span
                         aria-hidden
-                        className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[9px] text-white"
-                        style={{
-                          background: section === s.id ? "rgba(255,255,255,.28)" : s.color,
-                          boxShadow: "inset 0 1px 0 rgba(255,255,255,.35)",
-                        }}
+                        className="flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-[9px] text-white"
+                        style={{ background: s.color }}
                       >
                         <s.icon size={17} strokeWidth={2.2} />
                       </span>
@@ -945,26 +800,23 @@ export function App() {
             </nav>
             <button
               type="button"
-              aria-label={t("外观与主题色", "Appearance & theme color")}
+              aria-label={t("外观与明暗模式", "Appearance & mode")}
               onClick={() => { setDrawer(false); setShowTheme(true); }}
-              className="glass-soft mt-1.5 flex w-full items-center gap-2.5 rounded-2xl px-3 py-2 text-left transition active:scale-[.98]"
+              className="cell mt-1.5 flex w-full items-center gap-2.5 rounded-2xl px-3 py-2 text-left transition active:scale-[.98]"
             >
               <span
                 aria-hidden
-                className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[9px] text-white"
-                style={{ background: "var(--accent)", boxShadow: "inset 0 1px 0 rgba(255,255,255,.35)" }}
+                className="flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-[9px] text-white"
+                style={{ background: "#5856d6" }}
               >
-                <Palette size={17} strokeWidth={2.2} />
+                <Moon size={17} strokeWidth={2.2} />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-[14px] leading-tight font-bold">{t("外观 · 主题色", "Appearance · Theme")}</span>
+                <span className="block text-[14px] leading-tight font-semibold">{t("外观 · 明暗", "Appearance")}</span>
                 <span className="block text-xs text-[var(--dim)]">
                   {themeMode === "auto" ? t("跟随系统", "System") : themeMode === "dark" ? t("深色", "Dark") : t("浅色", "Light")}
-                  {" · "}
-                  <span className="num">{themeColor}</span>
                 </span>
               </span>
-              <span aria-hidden className="h-6 w-6 shrink-0 rounded-full border border-white/60 shadow-inner" style={{ background: themeColor }} />
               <Icon d="M6 3.5 10.5 8 6 12.5" size={14} sw={1.8} />
             </button>
             <div className="mt-2 border-t border-[var(--divider)] px-2.5 pt-2.5 pb-1">
@@ -973,7 +825,7 @@ export function App() {
                   <span className="absolute inline-flex h-full w-full rounded-full opacity-40" style={{ background: data?.ok ? "var(--ok)" : "var(--warn)" }} />
                   <span className="relative inline-flex h-2 w-2 rounded-full" style={{ background: data?.ok ? "var(--ok)" : "var(--warn)" }} />
                 </span>
-                <span className="shrink-0 font-semibold">{data?.ok ? t("已连接", "Connected") : base ? t("未连接", "Not connected") : t("未填写地址", "No address yet")}</span>
+                <span className="shrink-0 font-semibold" style={{ color: data?.ok ? "var(--ok)" : "var(--warn)" }}>{data?.ok ? t("已连接", "Connected") : base ? t("未连接", "Not connected") : t("未填写地址", "No address yet")}</span>
                 <span className="num min-w-0 truncate text-xs text-[var(--dim)]">{base}</span>
               </div>
               <div className="num mt-1.5 text-xs text-[var(--dim)]">
@@ -986,7 +838,7 @@ export function App() {
                 </a>
               </div>
               <div className="mt-2 flex items-center gap-1">
-                <button type="button" onClick={() => { setDrawer(false); setShowCreds(true); }} className="glass-btn rounded-full px-3 py-1 text-xs font-semibold">{t("改地址密码", "Edit address & password")}</button>
+                <button type="button" onClick={() => { setDrawer(false); setShowCreds(true); }} className="btn-gray rounded-full px-3 py-1 text-xs font-semibold">{t("改地址密码", "Edit address & password")}</button>
                 <button type="button" onClick={clearCreds} className="rounded-full px-2.5 py-1 text-xs font-medium text-[var(--dim)] transition-colors hover:text-[var(--bad)]">{t("清除保存的地址密码", "Clear saved address & password")}</button>
               </div>
               <div className="mt-2.5 text-[11px] tracking-wide text-[var(--dim)]">{t("MuTu 利用 Muse app 制作", "Made by MuTu using the Muse app")}</div>
@@ -996,13 +848,10 @@ export function App() {
       ) : null}
 
       {showTheme ? (
-        <ThemeSheet
-          color={themeColor}
+        <AppearanceSheet
           mode={themeMode}
           dark={dark}
-          onColor={pickThemeColor}
           onMode={pickThemeMode}
-          onReset={() => { pickThemeColor(DEFAULT_COLOR); pickThemeMode("auto"); }}
           onClose={() => setShowTheme(false)}
         />
       ) : null}
@@ -1020,7 +869,7 @@ export function App() {
 
       {toast ? (
         <div className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-4 pb-safe">
-          <div className="glass toast-in rounded-full px-4 py-2.5 text-sm font-semibold" style={{ color: toast.ok ? undefined : "var(--bad)" }} role="status">
+          <div className="card toast-in rounded-full px-4 py-2.5 text-sm font-semibold" style={{ color: toast.ok ? undefined : "var(--bad)" }} role="status">
             {toast.text}
           </div>
         </div>
@@ -1030,64 +879,45 @@ export function App() {
 }
 
 function HealthRing({ healthy, total, color }: { healthy: number; total: number; color: string }) {
-  const r = 40;
+  const r = 38;
   const c = 2 * Math.PI * r;
   const frac = total > 0 ? healthy / total : 0;
   return (
-    <div className="relative h-[104px] w-[104px] shrink-0" role="img" aria-label={t(`账号健康 ${healthy}/${total}`, `Healthy accounts ${healthy}/${total}`)}>
-      <svg viewBox="0 0 104 104" className="h-full w-full -rotate-90">
-        <circle cx="52" cy="52" r={r} fill="none" stroke="rgba(127,140,160,.22)" strokeWidth="11" />
+    <div className="relative h-[88px] w-[88px] shrink-0" role="img" aria-label={t(`账号健康 ${healthy}/${total}`, `Healthy accounts ${healthy}/${total}`)}>
+      <svg viewBox="0 0 88 88" className="h-full w-full -rotate-90">
+        <circle cx="44" cy="44" r={r} fill="none" stroke="var(--track)" strokeWidth="8" />
         <circle
-          cx="52" cy="52" r={r} fill="none"
-          stroke={frac >= 1 ? color : frac >= 0.5 ? "#ff9f0a" : "#ff453a"}
-          strokeWidth="11" strokeLinecap="round"
+          cx="44" cy="44" r={r} fill="none"
+          stroke={frac >= 1 ? color : frac >= 0.5 ? "var(--warn)" : "var(--bad)"}
+          strokeWidth="8" strokeLinecap="round"
           strokeDasharray={`${c * frac} ${c}`}
           style={{ transition: "stroke-dasharray .6s ease" }}
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <div className="num text-[26px] leading-none font-extrabold">{healthy}/{total}</div>
+        <div className="num text-[19px] leading-none font-semibold">{healthy}/{total}</div>
         <div className="mt-1 text-xs text-[var(--dim)]">{t("账号健康", "Healthy")}</div>
       </div>
     </div>
   );
 }
 
-function ThemeSheet({
-  color,
+function AppearanceSheet({
   mode,
   dark,
-  onColor,
   onMode,
-  onReset,
   onClose,
 }: {
-  color: string;
   mode: ThemeMode;
   dark: boolean;
-  onColor: (hex: string) => void;
   onMode: (m: ThemeMode) => void;
-  onReset: () => void;
   onClose: () => void;
 }) {
-  const [draft, setDraft] = useState(color);
-  const [err, setErr] = useState("");
-  useEffect(() => { setDraft(color); }, [color]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
-  const applyDraft = (value: string) => {
-    const parsed = parseHex(value);
-    if (!parsed) {
-      setErr(t("色值不对，填如 #ff6482", "Invalid color — try #ff6482"));
-      return;
-    }
-    setErr("");
-    onColor(parsed);
-  };
-  const isPreset = PRESET_COLORS.some((p) => p.hex === color);
   const modes: { id: ThemeMode; zh: string; en: string; icon: string }[] = [
     { id: "auto", zh: "跟随系统", en: "System", icon: "M8 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12Zm0 0v12" },
     { id: "light", zh: "浅色", en: "Light", icon: "M8 5.6a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 0 0 0-4.8ZM8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M12.4 3.6l-1.2 1.2M4.8 11.2l-1.2 1.2" },
@@ -1099,124 +929,28 @@ function ThemeSheet({
         type="button"
         aria-label={t("关闭外观设置", "Close appearance settings")}
         onClick={onClose}
-        className="fade-in absolute inset-0 backdrop-blur-[3px]"
+        className="fade-in absolute inset-0"
         style={{ background: "var(--overlay)" }}
       />
       <div
-        className="glass pop-in relative max-h-[92dvh] w-full max-w-md overflow-y-auto p-5"
+        className="card pop-in relative w-full max-w-md p-5"
         role="dialog"
         aria-modal="true"
-        aria-label={t("外观与主题色", "Appearance & theme color")}
+        aria-label={t("外观与明暗模式", "Appearance & mode")}
       >
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-xl font-extrabold tracking-tight">{t("外观", "Appearance")}</h2>
+            <h2 className="text-xl font-semibold tracking-tight">{t("外观", "Appearance")}</h2>
             <p className="mt-0.5 text-[13px] text-[var(--dim)]">
-              {t("主题色与明暗，选完立即生效并自动保存", "Theme color & mode — applies instantly and saves automatically")}
+              {t("明暗模式，选完立即生效并自动保存", "Light / dark mode — applies instantly and saves automatically")}
             </p>
           </div>
-          <button type="button" aria-label={t("关闭", "Close")} onClick={onClose} className="glass-btn flex h-9 w-9 shrink-0 items-center justify-center rounded-full">
+          <button type="button" aria-label={t("关闭", "Close")} onClick={onClose} className="btn-gray flex h-9 w-9 shrink-0 items-center justify-center rounded-full">
             <Icon d="M4 4l8 8M12 4l-8 8" size={15} />
           </button>
         </div>
-
-        {/* 实时预览 */}
-        <div className="glass-soft mt-4 flex items-center gap-3 rounded-3xl px-4 py-3" aria-hidden>
-          <span className="h-9 w-9 shrink-0 rounded-full" style={{ background: `linear-gradient(140deg, var(--accent-light), var(--accent) 60%, var(--accent-dark))`, boxShadow: "var(--shadow-accent)" }} />
-          <span className="min-w-0 flex-1">
-            <span className="num block text-lg leading-tight font-extrabold text-[var(--accent)]">10,000</span>
-            <span className="block text-xs text-[var(--dim)]">{dark ? t("深色预览", "Dark preview") : t("浅色预览", "Light preview")}</span>
-          </span>
-          <span className="primary-btn rounded-full px-4 py-2 text-sm font-bold">{t("刷新", "Refresh")}</span>
-        </div>
-
-        <h3 className="mt-5 text-sm font-bold">{t("主题色", "Theme color")}</h3>
-        <div className="mt-2.5 grid grid-cols-5 gap-2.5">
-          {PRESET_COLORS.map((p) => {
-            const selected = color === p.hex;
-            return (
-              <button
-                key={p.hex}
-                type="button"
-                aria-label={t(`主题色 ${p.nameZh} ${p.hex}`, `Theme color ${p.nameEn} ${p.hex}`)}
-                aria-pressed={selected}
-                onClick={() => { setErr(""); onColor(p.hex); }}
-                className="flex flex-col items-center gap-1.5 transition active:scale-95"
-              >
-                <span
-                  className="flex h-12 w-full items-center justify-center rounded-2xl"
-                  style={{
-                    background: `linear-gradient(145deg, ${mix(p.hex, "#ffffff", 0.28)}, ${p.hex} 58%, ${mix(p.hex, "#000000", 0.14)})`,
-                    boxShadow: selected
-                      ? `0 0 0 2px var(--glass-strong), 0 0 0 4.5px ${p.hex}, 0 10px 20px -8px ${rgba(p.hex, 0.7)}`
-                      : `inset 0 1px 0 rgba(255,255,255,.55), 0 8px 16px -10px ${rgba(p.hex, 0.8)}`,
-                    color: onColorFor(p.hex),
-                  }}
-                >
-                  {selected ? <Icon d="M3.4 8.4 6.6 11.4 12.6 4.8" size={19} sw={2.4} /> : null}
-                </span>
-                <span className={`text-xs ${selected ? "font-bold" : "text-[var(--dim)]"}`}>{t(p.nameZh, p.nameEn)}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <h3 className="mt-5 text-sm font-bold">{t("自定义颜色", "Custom color")}</h3>
-        <div className="mt-2.5 flex items-center gap-2.5">
-          <label className="relative shrink-0" aria-label={t("打开取色器", "Open color picker")}>
-            <input
-              type="color"
-              aria-label={t("取色器", "Color picker")}
-              value={color}
-              onChange={(e) => { setErr(""); onColor(e.target.value.toLowerCase()); }}
-              className="color-well block h-12 w-14"
-            />
-            {!isPreset ? (
-              <span
-                aria-hidden
-                className="pointer-events-none absolute inset-0 flex items-center justify-center"
-                style={{ color: onColorFor(color) }}
-              >
-                <Icon d="M3.4 8.4 6.6 11.4 12.6 4.8" size={18} sw={2.4} />
-              </span>
-            ) : null}
-          </label>
-          <input
-            aria-label={t("填写色值", "Enter hex color")}
-            value={draft}
-            onChange={(e) => {
-              const v = e.target.value;
-              setDraft(v);
-              setErr("");
-              if (/^#?[0-9a-fA-F]{6}$/.test(v.trim())) onColor(parseHex(v)!);
-            }}
-            onKeyDown={(e) => { if (e.key === "Enter") applyDraft(draft); }}
-            placeholder="#ff6482"
-            autoComplete="off"
-            autoCapitalize="off"
-            autoCorrect="off"
-            spellCheck={false}
-            className="glass-soft num min-w-0 flex-1 rounded-2xl px-3.5 py-3 text-base outline-none placeholder:text-[var(--dim)]"
-          />
-          <button
-            type="button"
-            aria-label={t("应用自定义色值", "Apply custom color")}
-            onClick={() => applyDraft(draft)}
-            className="primary-btn shrink-0 rounded-full px-4 py-3 text-sm font-bold"
-          >
-            {t("应用", "Apply")}
-          </button>
-        </div>
-        <p className="mt-1.5 text-xs text-[var(--dim)]">
-          {err ? (
-            <span className="font-semibold text-[var(--bad)]">{err}</span>
-          ) : (
-            t("点左边色块打开取色器，或直接填色值如 #ff6482；太浅太深会自动校准到看得清", "Tap the swatch for the picker, or type a hex like #ff6482 — extremes are auto-adjusted for readability")
-          )}
-        </p>
-
-        <h3 className="mt-5 text-sm font-bold">{t("明暗模式", "Mode")}</h3>
-        <div className="glass-soft mt-2.5 flex rounded-full p-1" role="group" aria-label={t("明暗模式", "Mode")}>
+        <h3 className="mt-5 text-sm font-semibold">{t("明暗模式", "Mode")}</h3>
+        <div className="cell mt-2.5 flex rounded-full p-1" role="group" aria-label={t("明暗模式", "Mode")}>
           {modes.map((m) => (
             <button
               key={m.id}
@@ -1224,10 +958,10 @@ function ThemeSheet({
               aria-label={t(m.zh, m.en)}
               aria-pressed={mode === m.id}
               onClick={() => onMode(m.id)}
-              className="flex flex-1 items-center justify-center gap-1.5 rounded-full py-2.5 text-sm font-bold transition active:scale-[.97]"
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-full py-2.5 text-sm font-semibold transition active:scale-[.97]"
               style={
                 mode === m.id
-                  ? { background: "linear-gradient(180deg, var(--accent-light), var(--accent))", color: "var(--on-accent)", boxShadow: "inset 0 1px 0 rgba(255,255,255,.5), var(--shadow-accent)" }
+                  ? { background: "var(--thumb)", color: "var(--text)" }
                   : { color: "var(--dim)" }
               }
             >
@@ -1241,14 +975,6 @@ function ThemeSheet({
             ? t(`当前跟随系统：${dark ? "深色" : "浅色"}`, `Following system: currently ${dark ? "dark" : "light"}`)
             : t("已固定，不随系统变化", "Fixed — ignores system setting")}
         </p>
-
-        <button
-          type="button"
-          onClick={onReset}
-          className="glass-btn mt-5 w-full rounded-full py-2.5 text-sm font-semibold"
-        >
-          {t("恢复默认（海蓝 · 跟随系统）", "Reset to default (Blue · System)")}
-        </button>
       </div>
     </div>
   );
@@ -1283,9 +1009,9 @@ function CredsModal({
   };
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center p-3 pb-safe sm:items-center">
-      <button type="button" aria-label={t("关闭", "Close")} disabled={!onClose} onClick={onClose} className="fade-in absolute inset-0 backdrop-blur-[3px] disabled:cursor-default" style={{ background: "var(--overlay)" }} />
-      <div className="glass pop-in relative max-h-[92dvh] w-full max-w-md overflow-y-auto p-5" role="dialog" aria-modal="true" aria-label={t("填写面板地址和密码", "Enter panel address and password")}>
-        <h2 className="text-xl font-extrabold tracking-tight">{t("连接 WorkBuddy 面板", "Connect WorkBuddy Panel")}</h2>
+      <button type="button" aria-label={t("关闭", "Close")} disabled={!onClose} onClick={onClose} className="fade-in absolute inset-0 disabled:cursor-default" style={{ background: "var(--overlay)" }} />
+      <div className="card pop-in relative max-h-[92dvh] w-full max-w-md overflow-y-auto p-5" role="dialog" aria-modal="true" aria-label={t("填写面板地址和密码", "Enter panel address and password")}>
+        <h2 className="text-xl font-semibold tracking-tight">{t("连接 WorkBuddy 面板", "Connect WorkBuddy Panel")}</h2>
         <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
           {t("本面板依赖以下项目，本身不运行账号，先部署它再来连接：", "This panel depends on the project below and runs no accounts itself — deploy it first, then connect:")}
         </p>
@@ -1299,7 +1025,7 @@ function CredsModal({
             t("下面填它的地址（一般端口 7863）和 config.json 里的 api_key", "Enter its address (usually port 7863) and the api_key from config.json below"),
           ].map((step, i) => (
             <li key={step} className="flex gap-2">
-              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[11px] font-bold text-[var(--on-accent)]">{i + 1}</span>
+              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[11px] font-semibold text-[var(--on-accent)]">{i + 1}</span>
               <span>{step}</span>
             </li>
           ))}
@@ -1320,7 +1046,7 @@ function CredsModal({
           autoCapitalize="off"
           autoCorrect="off"
           spellCheck={false}
-          className="glass-soft num mt-1.5 w-full rounded-2xl px-3.5 py-3 text-base outline-none placeholder:text-[var(--dim)]"
+          className="cell num mt-1.5 w-full rounded-2xl px-3.5 py-3 text-base outline-none placeholder:text-[var(--dim)]"
         />
         <p className="mt-1 text-xs text-[var(--dim)]">{t("Tailscale 地址、局域网地址或域名都行，端口一般 7863；不用带 /panel。", "Tailscale IP, LAN IP or domain all work; port is usually 7863. No /panel suffix needed.")}</p>
         <label className="mt-3 block text-sm font-semibold" htmlFor="wb-key">{t("面板密码", "Panel password")}</label>
@@ -1335,15 +1061,15 @@ function CredsModal({
           autoCapitalize="off"
           autoCorrect="off"
           spellCheck={false}
-          className="glass-soft mt-1.5 w-full rounded-2xl px-3.5 py-3 text-base outline-none placeholder:text-[var(--dim)]"
+          className="cell mt-1.5 w-full rounded-2xl px-3.5 py-3 text-base outline-none placeholder:text-[var(--dim)]"
           onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
         />
         {err ? <p className="mt-2 text-sm font-semibold text-[var(--bad)]">{err}</p> : null}
-        <button type="button" onClick={submit} className="primary-btn mt-4 w-full rounded-full py-3.5 text-base font-bold">
+        <button type="button" onClick={submit} className="btn-primary mt-4 w-full rounded-full py-3 text-[15px] font-semibold">
           {t("保存并连接", "Save & connect")}
         </button>
         {onClose ? (
-          <button type="button" onClick={onClose} className="glass-btn mt-2 w-full rounded-full py-2.5 text-sm font-semibold">{t("取消", "Cancel")}</button>
+          <button type="button" onClick={onClose} className="btn-gray mt-2 w-full rounded-full py-2.5 text-sm font-semibold">{t("取消", "Cancel")}</button>
         ) : null}
         <p className="mt-3 text-center text-xs text-[var(--dim)]">{t("MuTu 利用 Muse app 制作", "Made by MuTu using the Muse app")}</p>
       </div>
@@ -1362,11 +1088,33 @@ function OpBtn({ label, onClick, disabled, primary, ariaLabel }: { label: string
       aria-label={ariaLabel ?? label}
       disabled={disabled}
       onClick={onClick}
-      className={`${primary ? "primary-btn" : "glass-btn"} rounded-full px-3.5 py-2 text-[13px] font-semibold whitespace-nowrap disabled:opacity-50`}
+      className="btn-gray rounded-full px-3.5 py-1.5 text-[13px] font-medium whitespace-nowrap disabled:opacity-50"
+      style={primary ? { color: "var(--accent)" } : undefined}
     >
       {label}
     </button>
   );
+}
+
+/* 板块错误边界：单个板块渲染出错只挂这一块，不整页白屏；
+   key 随板块变化，切走再回来自动重试。 */
+class SectionBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (this.state.failed) {
+      return (
+        <div className="card p-5 text-center">
+          <p className="text-sm font-semibold text-[var(--bad)]">
+            {t("这一块显示出错，点刷新重试，其余板块不受影响", "This section failed to display — tap Refresh; other sections are unaffected")}
+          </p>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 function SectionBody({
@@ -1461,15 +1209,15 @@ function AccountsSection({ S, accounts, runOp, opPending, errNote }: { S: Any; a
             const st = accountState(a);
             const pct = num(a.credits_total) > 0 ? (num(a.credits) / num(a.credits_total)) * 100 : 0;
             return (
-              <div key={a.uid ?? i} className="glass-soft rounded-3xl p-3.5">
+              <div key={a.uid ?? i} className="cell rounded-2xl p-3.5">
                 <div className="flex items-center gap-2">
                   <span className="h-3 w-3 shrink-0 rounded-[4px]" style={{ background: ACC_COLORS[i % ACC_COLORS.length] }} />
-                  <span className="min-w-0 flex-1 truncate font-bold">{a.nickname ?? a.uid}</span>
+                  <span className="min-w-0 flex-1 truncate font-semibold">{a.nickname ?? a.uid}</span>
                   {a.realm ? <Chip tone="blue">{a.realm === "cn" ? t("国内", "CN") : String(a.realm)}</Chip> : null}
-                  <Chip tone={st.tone}>● {st.label}</Chip>
+                  <span className="shrink-0 text-[13px] font-semibold" style={{ color: st.tone === "ok" ? "var(--ok)" : st.tone === "warn" ? "var(--warn)" : st.tone === "bad" ? "var(--bad)" : "var(--dim)" }}>● {st.label}</span>
                 </div>
                 <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                  <span className="num text-[34px] leading-none font-extrabold">{fmt(a.credits)}</span>
+                  <span className="num text-[25px] leading-none font-semibold">{fmt(a.credits)}</span>
                   <span className="num text-sm text-[var(--dim)]">/ {fmt(a.credits_total)} {t("积分", "credits")}</span>
                   {num(a.credits_expiring) > 0 ? (
                     <span className="ml-auto">
@@ -1481,7 +1229,7 @@ function AccountsSection({ S, accounts, runOp, opPending, errNote }: { S: Any; a
                   <Bar value={pct} max={100} color={ACC_COLORS[i % ACC_COLORS.length]!} />
                 </div>
                 <div className="mt-2.5 flex flex-wrap gap-1.5">
-                  <Chip tone={a.checkin_done ? "ok" : "warn"}>{a.checkin_done ? t("✓ 今日已签到", "✓ Checked in today") : t("今日未签到", "Not checked in")}</Chip>
+                  <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap" style={{ color: a.checkin_done ? "var(--ok)" : "var(--warn)" }}>{a.checkin_done ? t("✓ 今日已签到", "✓ Checked in today") : t("今日未签到", "Not checked in")}</span>
                   <Chip tone="dim">{t("今日已耗", "Spent today")} <span className="num">{fmt1(a.daily_credit_spent)}</span></Chip>
                   <Chip tone="dim">{t("令牌到期", "Token expires")} {fmtDay(a.access_expires)}</Chip>
                   {a.token_usage ? <Chip tone="dim">{t("请求", "Requests")} <span className="num">{fmt(a.token_usage.request_count)}</span> · {fmtK(a.token_usage.total_tokens)} tokens</Chip> : null}
@@ -1508,7 +1256,8 @@ function AccountsSection({ S, accounts, runOp, opPending, errNote }: { S: Any; a
 }
 
 function UsageSection({ usage, errNote }: { usage: Any; errNote: ReactNode }) {
-  const t = usage?.totals ?? {};
+  // 注意：不能命名为 t，会遮蔽全局翻译函数 t() 导致整页崩溃白屏
+  const tot = usage?.totals ?? {};
   const byModel: Any[] = Array.isArray(usage?.by_model) ? [...usage.by_model].sort((x, y) => num(y.credits) - num(x.credits)) : [];
   const byAccount: Any[] = Array.isArray(usage?.by_account) ? usage.by_account : [];
   const series: Any[] = Array.isArray(usage?.series) ? usage.series : [];
@@ -1524,15 +1273,15 @@ function UsageSection({ usage, errNote }: { usage: Any; errNote: ReactNode }) {
           <>
             <div className="grid grid-cols-3 gap-2 text-center">
               {[
-                [t("请求", "Requests"), fmt(t.requests)],
-                [t("错误", "Errors"), fmt(t.errors)],
-                [t("积分消耗", "Credits used"), fmt1(t.credits)],
-                [t("总 Tokens", "Total tokens"), fmtK(t.total_tokens)],
-                [t("缓存命中", "Cache hit"), `${fmt1(t.cache_hit_rate)}%`],
-                [t("平均延迟", "Avg latency"), `${fmt1(num(t.avg_latency_ms) / 1000)}s`],
+                [t("请求", "Requests"), fmt(tot.requests)],
+                [t("错误", "Errors"), fmt(tot.errors)],
+                [t("积分消耗", "Credits used"), fmt1(tot.credits)],
+                [t("总 Tokens", "Total tokens"), fmtK(tot.total_tokens)],
+                [t("缓存命中", "Cache hit"), `${fmt1(tot.cache_hit_rate)}%`],
+                [t("平均延迟", "Avg latency"), `${fmt1(num(tot.avg_latency_ms) / 1000)}s`],
               ].map(([k, v]) => (
-                <div key={k} className="glass-soft rounded-3xl px-1 py-3">
-                  <div className="num text-lg font-extrabold">{v}</div>
+                <div key={k} className="cell rounded-2xl px-1 py-3">
+                  <div className="num text-lg font-semibold">{v}</div>
                   <div className="mt-0.5 text-xs text-[var(--dim)]">{k}</div>
                 </div>
               ))}
@@ -1545,7 +1294,7 @@ function UsageSection({ usage, errNote }: { usage: Any; errNote: ReactNode }) {
                     <div
                       key={i}
                       className="min-w-[3px] flex-1 rounded-t"
-                      style={{ height: `${Math.max(4, (num(s.requests) / maxReq) * 100)}%`, background: num(s.errors) > num(s.requests) / 2 ? "var(--bad)" : "linear-gradient(180deg, var(--accent-light), var(--accent))" }}
+                      style={{ height: `${Math.max(4, (num(s.requests) / maxReq) * 100)}%`, background: num(s.errors) > num(s.requests) / 2 ? "var(--bad)" : "var(--accent)" }}
                       title={t(`${s.t} 请求 ${num(s.requests)} 错误 ${num(s.errors)}`, `${s.t} · ${num(s.requests)} requests · ${num(s.errors)} errors`)}
                     />
                   ))}
@@ -1563,7 +1312,7 @@ function UsageSection({ usage, errNote }: { usage: Any; errNote: ReactNode }) {
                 <span className="h-2.5 w-2.5 rounded-[3px]" style={{ background: ACC_COLORS[i % ACC_COLORS.length] }} />
                 <span className="min-w-0 flex-1 truncate font-semibold">{a.extra ?? a.key}</span>
                 <span className="num text-[var(--dim)]">{fmt(a.requests)} {t("请求", "req")} · {fmtK(a.total_tokens)} tok</span>
-                <span className="num w-16 text-right font-bold">{fmt1(a.credits)} {t("分", "cr")}</span>
+                <span className="num w-16 text-right font-semibold">{fmt1(a.credits)} {t("分", "cr")}</span>
               </div>
             ))}
           </div>
@@ -1577,7 +1326,7 @@ function UsageSection({ usage, errNote }: { usage: Any; errNote: ReactNode }) {
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
                   <span className="min-w-0 flex-1 truncate font-semibold">{m.key}</span>
                   <span className="num text-xs text-[var(--dim)]">{fmt(m.requests)} {t("请求", "req")} · {fmtK(m.total_tokens)} tok · {t("缓存", "cache")} {fmt1(m.cache_hit_rate)}%</span>
-                  <span className="num w-16 text-right font-bold">{fmt1(m.credits)} {t("分", "cr")}</span>
+                  <span className="num w-16 text-right font-semibold">{fmt1(m.credits)} {t("分", "cr")}</span>
                 </div>
                 <div className="mt-1"><Bar value={num(m.credits)} max={maxCredits} color={ACC_COLORS[i % ACC_COLORS.length]!} /></div>
               </div>
@@ -1599,11 +1348,11 @@ function PackagesSection({ packages, errNote }: { packages: Any; errNote: ReactN
       ) : (
         <div className="flex flex-col gap-3">
           {accs.map((a, i) => (
-            <div key={a.uid ?? i} className="glass-soft rounded-3xl p-3.5">
+            <div key={a.uid ?? i} className="cell rounded-2xl p-3.5">
               <div className="flex items-baseline gap-2">
                 <span className="h-3 w-3 rounded-[4px]" style={{ background: ACC_COLORS[i % ACC_COLORS.length] }} />
-                <span className="flex-1 truncate font-bold">{a.nickname}</span>
-                <span className="num font-extrabold">{fmt(a.remain)}</span>
+                <span className="flex-1 truncate font-semibold">{a.nickname}</span>
+                <span className="num font-semibold">{fmt(a.remain)}</span>
                 <span className="num text-sm text-[var(--dim)]">/ {fmt(a.size)}</span>
               </div>
               <div className="mt-2 flex flex-col gap-2">
@@ -1645,11 +1394,11 @@ function BalhistSection({ balhist, errNote }: { balhist: Any; errNote: ReactNode
             const vals = (Array.isArray(s.points) ? s.points : []).map((p: Any) => num(p.c));
             const daily: Any[] = Array.isArray(s.daily) ? s.daily : [];
             return (
-              <div key={s.uid ?? i} className="glass-soft rounded-3xl p-3.5">
+              <div key={s.uid ?? i} className="cell rounded-2xl p-3.5">
                 <div className="flex items-baseline gap-2">
                   <span className="h-3 w-3 rounded-[4px]" style={{ background: ACC_COLORS[i % ACC_COLORS.length] }} />
-                  <span className="flex-1 truncate font-bold">{s.name}</span>
-                  <span className="num text-lg font-extrabold">{fmt(s.current)}</span>
+                  <span className="flex-1 truncate font-semibold">{s.name}</span>
+                  <span className="num text-lg font-semibold">{fmt(s.current)}</span>
                   <span className="num text-sm font-semibold" style={{ color: num(s.change) < 0 ? "var(--bad)" : "var(--ok)" }}>{signed(num(s.change))}</span>
                 </div>
                 <WaveChart values={vals} height={64} color={ACC_COLORS[i % ACC_COLORS.length]!} />
@@ -1682,21 +1431,21 @@ function TasksSection({ tasks, runOp, opPending, errNote }: { tasks: Any; runOp:
       ) : (
         <div className="flex flex-col gap-3">
           {accs.map((a, i) => (
-            <div key={a.uid ?? i} className="glass-soft rounded-3xl p-3.5">
+            <div key={a.uid ?? i} className="cell rounded-2xl p-3.5">
               <div className="flex items-center gap-2">
                 <span className="h-3 w-3 rounded-[4px]" style={{ background: ACC_COLORS[i % ACC_COLORS.length] }} />
-                <span className="flex-1 truncate font-bold">{a.nickname}</span>
+                <span className="flex-1 truncate font-semibold">{a.nickname}</span>
                 {num(a.claimable) > 0 ? <Chip tone="ok">{t("可领", "Claimable")} {num(a.claimable)}</Chip> : null}
                 {num(a.pending) > 0 ? <Chip tone="warn">{t("待办", "Pending")} {num(a.pending)}</Chip> : null}
                 <Chip tone="dim">{t("已领", "Claimed")} {num(a.claimed)}</Chip>
               </div>
               <div className="mt-2 flex flex-col gap-1.5">
-                {(Array.isArray(a.tasks) ? a.tasks : []).map((t: Any, j: number) => (
-                  <div key={t.task_code ?? j} className="flex items-center gap-2 text-sm">
-                    <span className="min-w-0 flex-1 truncate" title={t.task_desc ?? t.description ?? ""}>{t.title ?? t.task_code}</span>
-                    {num(t.credit) > 0 ? <span className="num text-xs font-semibold text-[var(--warn)]">+{fmt(t.credit)} {t("分", "cr")}</span> : null}
-                    <Chip tone={t.claimed || t.accept_status === "claimed" ? "ok" : t.accept_status === "accepted" ? "blue" : "dim"}>
-                      {t.claimed || t.accept_status === "claimed" ? t("已领取", "Claimed") : t.accept_status === "accepted" ? t(`进行中 ${num(t.current)}/${num(t.target)}`, `In progress ${num(t.current)}/${num(t.target)}`) : t("未接取", "Not accepted")}
+                {(Array.isArray(a.tasks) ? a.tasks : []).map((task: Any, j: number) => (
+                  <div key={task.task_code ?? j} className="flex items-center gap-2 text-sm">
+                    <span className="min-w-0 flex-1 truncate" title={task.task_desc ?? task.description ?? ""}>{task.title ?? task.task_code}</span>
+                    {num(task.credit) > 0 ? <span className="num text-xs font-semibold text-[var(--warn)]">+{fmt(task.credit)} {t("分", "cr")}</span> : null}
+                    <Chip tone={task.claimed || task.accept_status === "claimed" ? "ok" : task.accept_status === "accepted" ? "blue" : "dim"}>
+                      {task.claimed || task.accept_status === "claimed" ? t("已领取", "Claimed") : task.accept_status === "accepted" ? t(`进行中 ${num(task.current)}/${num(task.target)}`, `In progress ${num(task.current)}/${num(task.target)}`) : t("未接取", "Not accepted")}
                     </Chip>
                   </div>
                 ))}
@@ -1725,16 +1474,16 @@ function ModelsSection({ models, errNote }: { models: Any; errNote: ReactNode })
         value={q}
         onChange={(e) => setQ(e.target.value)}
         placeholder={t("搜索模型", "Search models")}
-        className="glass-soft mb-3 w-full rounded-full px-4 py-2.5 text-sm outline-none placeholder:text-[var(--dim)]"
+        className="cell mb-3 w-full rounded-full px-4 py-2.5 text-sm outline-none placeholder:text-[var(--dim)]"
       />
       {shown.length === 0 ? (
         <Empty text={t("没有匹配的模型", "No matching models")} />
       ) : (
         <div className="flex flex-col gap-2">
           {shown.map((m, i) => (
-            <div key={m.id ?? i} className="glass-soft rounded-3xl p-3.5">
+            <div key={m.id ?? i} className="cell rounded-2xl p-3.5">
               <div className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 truncate font-bold">{m.name ?? m.id}</span>
+                <span className="min-w-0 flex-1 truncate font-semibold">{m.name ?? m.id}</span>
                 {m.is_default ? <Chip tone="blue">{t("默认", "Default")}</Chip> : null}
                 {m.hidden ? <Chip tone="dim">{t("已隐藏", "Hidden")}</Chip> : null}
                 {m.credits ? <Chip tone="warn">{String(m.credits)}</Chip> : null}
@@ -1769,8 +1518,8 @@ function ModelRulesSection({ data, accounts, errNote }: { data: Any; accounts: A
       ) : (
         <div className="flex flex-col gap-2">
           {rules.map((r, i) => (
-            <div key={r.id ?? i} className="glass-soft rounded-3xl p-3.5">
-              <div className="font-bold">{r.name ?? r.id ?? t(`规则 ${i + 1}`, `Rule ${i + 1}`)}</div>
+            <div key={r.id ?? i} className="cell rounded-2xl p-3.5">
+              <div className="font-semibold">{r.name ?? r.id ?? t(`规则 ${i + 1}`, `Rule ${i + 1}`)}</div>
               <pre className="mt-1 overflow-x-auto text-xs whitespace-pre-wrap text-[var(--dim)]">{JSON.stringify(r, null, 1).slice(0, 600)}</pre>
             </div>
           ))}
@@ -1804,8 +1553,8 @@ function ModelLimitsSection({ data, errNote }: { data: Any; errNote: ReactNode }
               [t("受限模型", "Limited"), fmt(totals.limited_models)],
               [t("降级模型", "Degrading"), fmt(totals.degrading_models)],
             ].map(([k, v]) => (
-              <div key={k} className="glass-soft rounded-3xl px-1 py-2.5">
-                <div className="num text-base font-extrabold">{v}</div>
+              <div key={k} className="cell rounded-2xl px-1 py-2.5">
+                <div className="num text-base font-semibold">{v}</div>
                 <div className="text-xs text-[var(--dim)]">{k}</div>
               </div>
             ))}
@@ -1815,7 +1564,7 @@ function ModelLimitsSection({ data, errNote }: { data: Any; errNote: ReactNode }
               const used = num(r.usage?.tokens);
               const quota = num(r.pool?.quota_tokens) || num(r.quota?.token_per_pool);
               return (
-                <div key={r.full_name ?? i} className="glass-soft rounded-3xl p-3">
+                <div key={r.full_name ?? i} className="cell rounded-2xl p-3">
                   <div className="flex items-baseline gap-2 text-sm">
                     <span className="min-w-0 flex-1 truncate font-semibold">{r.full_name ?? r.model}</span>
                     {r.rate ? <Chip tone="dim">{t("倍率", "Rate")} {String(r.rate)}</Chip> : null}
@@ -1852,7 +1601,7 @@ function QuotascanSection({ data, runOp, opPending, errNote }: { data: Any; runO
         <>
           <KV
             rows={[
-              [t("状态", "Status"), data.enabled ? t("已启用", "Enabled") : t("未启用", "Disabled")],
+              [t("状态", "Status"), <span key="s" className="font-semibold" style={{ color: data.enabled ? "var(--ok)" : "var(--dim)" }}>{data.enabled ? t("已启用", "Enabled") : t("未启用", "Disabled")}</span>],
               [t("扫描间隔", "Interval"), t(`${num(data.interval)} 分钟`, `${num(data.interval)} min`)],
               [t("每批账号", "Accounts per batch"), fmt(data.batch)],
               [t("上次运行", "Last run"), fmtDate(data.last_run)],
@@ -1862,7 +1611,7 @@ function QuotascanSection({ data, runOp, opPending, errNote }: { data: Any; runO
           {rows.length ? (
             <div className="mt-2 flex flex-col gap-2">
               {rows.map((r, i) => (
-                <div key={i} className="glass-soft rounded-3xl p-3 text-sm">
+                <div key={i} className="cell rounded-2xl p-3 text-sm">
                   <pre className="overflow-x-auto text-xs whitespace-pre-wrap">{JSON.stringify(r, null, 1).slice(0, 500)}</pre>
                 </div>
               ))}
@@ -1891,10 +1640,10 @@ function ProxiesSection({ data, runOp, opPending, errNote }: { data: Any; runOp:
       ) : (
         <div className="flex flex-col gap-2">
           {list.map((p, i) => (
-            <div key={p.id ?? i} className="glass-soft rounded-3xl p-3.5 text-sm">
+            <div key={p.id ?? i} className="cell rounded-2xl p-3.5 text-sm">
               <div className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 truncate font-bold">{p.name ?? p.id ?? t(`代理 ${i + 1}`, `Proxy ${i + 1}`)}</span>
-                <Chip tone={p.healthy === false ? "bad" : "ok"}>{p.healthy === false ? t("异常", "Unhealthy") : t("正常", "Healthy")}</Chip>
+                <span className="min-w-0 flex-1 truncate font-semibold">{p.name ?? p.id ?? t(`代理 ${i + 1}`, `Proxy ${i + 1}`)}</span>
+                <span className="shrink-0 text-[13px] font-semibold" style={{ color: p.healthy === false ? "var(--bad)" : "var(--ok)" }}>● {p.healthy === false ? t("异常", "Unhealthy") : t("正常", "Healthy")}</span>
               </div>
               <div className="num mt-0.5 truncate text-xs text-[var(--dim)]">{p.url ?? p.address ?? ""}</div>
             </div>
@@ -1927,7 +1676,7 @@ function LogsSection({ data, errNote }: { data: Any; errNote: ReactNode }) {
         value={q}
         onChange={(e) => setQ(e.target.value)}
         placeholder={t("搜索日志", "Search logs")}
-        className="glass-soft mb-3 w-full rounded-full px-4 py-2.5 text-sm outline-none placeholder:text-[var(--dim)]"
+        className="cell mb-3 w-full rounded-full px-4 py-2.5 text-sm outline-none placeholder:text-[var(--dim)]"
       />
       {shown.length === 0 ? (
         <Empty text={t("没有匹配的日志", "No matching log entries")} />
@@ -1936,7 +1685,7 @@ function LogsSection({ data, errNote }: { data: Any; errNote: ReactNode }) {
           {shown.map((e, i) => (
             <div key={e.seq ?? i} className="flex gap-2">
               <span className="num shrink-0 text-[var(--dim)]">{fmtDate(e.ts)}</span>
-              <span className="shrink-0 font-bold text-[var(--accent)]">{e.ch}</span>
+              <span className="shrink-0 font-semibold text-[var(--accent)]">{e.ch}</span>
               <span className="min-w-0 break-words">{e.text}</span>
             </div>
           ))}
@@ -1963,7 +1712,7 @@ function ServiceSection({ S, runOp, opPending }: { S: Any; runOp: RunOp; opPendi
           rows={[
             [t("当前版本", "Current version"), String(upd.current_version ?? ov.version ?? "—")],
             [t("最新版本", "Latest version"), String(upd.latest_version ?? "—")],
-            [t("更新状态", "Update status"), upd.update_available ? t("有新版本可更新", "Update available") : t("已是最新", "Up to date")],
+            [t("更新状态", "Update status"), <span key="u" className="font-semibold" style={{ color: upd.update_available ? "var(--warn)" : "var(--ok)" }}>{upd.update_available ? t("有新版本可更新", "Update available") : t("已是最新", "Up to date")}</span>],
             [t("已运行", "Uptime"), fmtDur(ov.uptime_sec)],
             [t("账号", "Accounts"), t(`${num(ov.healthy)} 健康 / ${num(ov.total)} 总 · 冷却 ${num(ov.cooling)} · 禁用 ${num(ov.disabled)}`, `${num(ov.healthy)} healthy / ${num(ov.total)} total · ${num(ov.cooling)} cooling · ${num(ov.disabled)} disabled`)],
             [t("余额刷新间隔", "Balance refresh interval"), ov.balance_refresh_sec ? t(`${num(ov.balance_refresh_sec)} 秒`, `${num(ov.balance_refresh_sec)}s`) : "—"],
@@ -1974,7 +1723,7 @@ function ServiceSection({ S, runOp, opPending }: { S: Any; runOp: RunOp; opPendi
           ]}
         />
         {upd.release_url ? (
-          <a href={String(upd.release_url)} target="_blank" rel="noreferrer" className="glass-btn mt-3 inline-flex rounded-full px-4 py-2 text-[13px] font-semibold">
+          <a href={String(upd.release_url)} target="_blank" rel="noreferrer" className="btn-gray mt-3 inline-flex rounded-full px-4 py-2 text-[13px] font-semibold">
             {t("查看 Release", "View release")}
           </a>
         ) : null}
@@ -1994,9 +1743,9 @@ function ServiceSection({ S, runOp, opPending }: { S: Any; runOp: RunOp; opPendi
         <Card title={t("客户端接入", "Client Setup")} sub={t("把这些客户端指向本网关即可", "Point these clients at this gateway")}>
           <div className="flex flex-col gap-2">
             {clients.map((c, i) => (
-              <div key={c.id ?? i} className="glass-soft rounded-3xl p-3.5">
+              <div key={c.id ?? i} className="cell rounded-2xl p-3.5">
                 <div className="flex items-center gap-2">
-                  <span className="flex-1 font-bold">{c.label ?? c.id}</span>
+                  <span className="flex-1 font-semibold">{c.label ?? c.id}</span>
                   {c.protocol ? <Chip tone="blue">{String(c.protocol)}</Chip> : null}
                 </div>
                 {c.desc ? <p className="mt-0.5 text-[13px] text-[var(--dim)]">{c.desc}</p> : null}
