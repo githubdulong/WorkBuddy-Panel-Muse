@@ -26,8 +26,15 @@
     {
       "idx": 3,
       "version": "6",
+      "when": 1798163348228,
+      "tag": "0004_restore_cyan_theme",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
       "when": 1798184630896,
-      "tag": "0004_reset_theme_color_to_ios_blue",
+      "tag": "0005_reset_theme_color_to_ios_blue",
       "breakpoints": true
     }
   ]
