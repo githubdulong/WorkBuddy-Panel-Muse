@@ -18,7 +18,7 @@ export const contracts = definePrivilegedContracts({
       key: z.string().max(300),
       bodyJson: z.string().max(2000).nullable(),
       useProxy: z.boolean(),
-      timeoutMs: z.number().int().min(1000).max(60000),
+      timeoutMs: z.number().int().min(1000).max(150000),
     }),
     response: z.object({
       ok: z.boolean(),
@@ -28,7 +28,7 @@ export const contracts = definePrivilegedContracts({
       timedOut: z.boolean(),
       data: z.unknown(),
     }),
-    timeoutMs: 65000,
+    timeoutMs: 160000,
   },
   panelBatch: {
     request: z.object({
@@ -38,8 +38,8 @@ export const contracts = definePrivilegedContracts({
       items: z
         .array(z.object({ name: z.string().max(40), path: z.string().max(120) }))
         .min(1)
-        .max(14),
-      concurrency: z.number().int().min(1).max(14),
+        .max(24),
+      concurrency: z.number().int().min(1).max(24),
       deadlineMs: z.number().int().min(5000).max(60000),
     }),
     response: z.object({
