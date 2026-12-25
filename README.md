@@ -5,9 +5,9 @@
 
 # ✨ WorkBuddy 面板 · Muse 版
 
-**不用开 Web 面板，在 Muse 里点「刷新」，接口直连约 4 秒看全 12 板块。**
+**不用开 Web 面板，在 Muse 里点「刷新」，接口直连约 2 秒出核心数据、约 5 秒看全 12 板块。**
 
-**No web panel needed — tap Refresh in Muse, direct API, all 12 sections in ~4 seconds.**
+**No web panel needed — tap Refresh in Muse, direct API, core data in ~2s, all 12 sections in ~5 seconds.**
 
 ![UI](https://img.shields.io/badge/UI-iOS_27_Liquid_Glass-5ac8fa?style=flat-square)
 ![Bilingual](https://img.shields.io/badge/语言-中文_/_EN-34c759?style=flat-square)
@@ -50,7 +50,7 @@
 - 🌙 **暗黑模式**：跟随系统 / 浅色 / 深色
 - 🌐 **中英双语**：中 / EN 一键切换
 - ⚡ **接口直连**：点「刷新」并行拉取全部板块，实测约 3–4 秒，显示用时
-- 🔐 **密码服务端校验**：地址和密码只存本机浏览器，不上传、不预填；分享给别人填他们自己的
+- 🔐 **密码服务端校验**：地址、密码、主题色、明暗与语言持久化保存在 Space 自己的数据库（仅所有者可读），填一次以后不用再填；不预填任何人凭据，分享给别人填他们自己的
 
 ### 教程
 

@@ -1,6 +1,22 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
+import {
+  Activity,
+  ChartColumn,
+  ChartPie,
+  Cpu,
+  Gauge,
+  ListChecks,
+  Network,
+  Palette,
+  Radar,
+  ScrollText,
+  ShieldCheck,
+  TrendingUp,
+  Users,
+  type LucideIcon,
+} from "lucide-react";
 import { api } from "./api";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -190,19 +206,20 @@ function buildTheme(color: string, dark: boolean): { vars: CSSProperties; accent
   return { vars: vars as CSSProperties, accent, bg: vars["--bg"]! };
 }
 
-const SECTIONS: { id: string; labelZh: string; labelEn: string; groupZh: string; groupEn: string; icon: string }[] = [
-  { id: "accounts", labelZh: "账号池", labelEn: "Accounts", groupZh: "概览与资源", groupEn: "Overview & Resources", icon: "M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm-5.5 6c.7-2.8 2.9-4.2 5.5-4.2s4.8 1.4 5.5 4.2" },
-  { id: "usage", labelZh: "用量", labelEn: "Usage", groupZh: "概览与资源", groupEn: "Overview & Resources", icon: "M2.5 13.5h11M5 13.5V8M8 13.5V3.5M11 13.5V10" },
-  { id: "packages", labelZh: "积分构成", labelEn: "Credit Packs", groupZh: "概览与资源", groupEn: "Overview & Resources", icon: "M8 2.5 13.5 5.3v5.4L8 13.5 2.5 10.7V5.3L8 2.5Zm0 0v11M2.5 5.3 8 8l5.5-2.7" },
-  { id: "balhist", labelZh: "余额趋势", labelEn: "Balance Trend", groupZh: "概览与资源", groupEn: "Overview & Resources", icon: "M2.5 11.5 6 8l3 2.2 4.5-5.7M2.5 13.8h11" },
-  { id: "tasks", labelZh: "任务中心", labelEn: "Tasks", groupZh: "概览与资源", groupEn: "Overview & Resources", icon: "M3 3h10v10H3zM5.8 8.2 7.4 9.8 10.4 6.4" },
-  { id: "models", labelZh: "模型与档位", labelEn: "Models & Tiers", groupZh: "模型与路由", groupEn: "Models & Routing", icon: "M2.5 2.5h4.5V7H2.5zM9 2.5h4.5V7H9zM2.5 9H7v4.5H2.5zM11.2 9v4.5M9 11.2h4.5" },
-  { id: "modelRules", labelZh: "模型规则", labelEn: "Model Rules", groupZh: "模型与路由", groupEn: "Models & Routing", icon: "M8 1.9 13 4v4.3c0 3-2 5.6-5 6.4-3-.8-5-3.4-5-6.4V4L8 1.9Zm-2.3 6.2 1.7 1.7 3.3-3.6" },
-  { id: "modelLimits", labelZh: "限流映射", labelEn: "Rate Limits", groupZh: "模型与路由", groupEn: "Models & Routing", icon: "M2.5 5.5h11M2.5 10.5h11M5.5 3.6a1.9 1.9 0 1 0 0 3.8 1.9 1.9 0 0 0 0-3.8Zm5 5a1.9 1.9 0 1 0 0 3.8 1.9 1.9 0 0 0 0-3.8Z" },
-  { id: "quotascan", labelZh: "额度扫描", labelEn: "Quota Scan", groupZh: "模型与路由", groupEn: "Models & Routing", icon: "M8 13.6A5.6 5.6 0 1 1 13.6 8 5.6 5.6 0 0 1 8 13.6ZM8 4.8V8l2.4 1.6" },
-  { id: "proxies", labelZh: "代理池", labelEn: "Proxies", groupZh: "模型与路由", groupEn: "Models & Routing", icon: "M9 2.5h6v4H9zM2.5 10h4v4h-4zM9.5 10h4v4h-4zM12 6.5V8M4.5 10V8h7v2" },
-  { id: "logs", labelZh: "运行日志", labelEn: "Logs", groupZh: "监控与配置", groupEn: "Monitoring & Config", icon: "M2.5 2.5h11v11h-11zM5 5.5h6M5 8h6M5 10.5h3.5" },
-  { id: "service", labelZh: "服务状态", labelEn: "Service", groupZh: "监控与配置", groupEn: "Monitoring & Config", icon: "M8 10.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4ZM8 1.6v1.9M8 12.5v1.9M1.6 8h1.9M12.5 8h1.9M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M12.5 3.5l-1.3 1.3M4.8 11.2l-1.3 1.3" },
+/* 侧边栏扁平图标：Lucide 线条图标 + iOS 式彩色圆角底砖 */
+const SECTIONS: { id: string; labelZh: string; labelEn: string; groupZh: string; groupEn: string; icon: LucideIcon; color: string }[] = [
+  { id: "accounts", labelZh: "账号池", labelEn: "Accounts", groupZh: "概览与资源", groupEn: "Overview & Resources", icon: Users, color: "#007aff" },
+  { id: "usage", labelZh: "用量", labelEn: "Usage", groupZh: "概览与资源", groupEn: "Overview & Resources", icon: ChartColumn, color: "#5856d6" },
+  { id: "packages", labelZh: "积分构成", labelEn: "Credit Packs", groupZh: "概览与资源", groupEn: "Overview & Resources", icon: ChartPie, color: "#ff9500" },
+  { id: "balhist", labelZh: "余额趋势", labelEn: "Balance Trend", groupZh: "概览与资源", groupEn: "Overview & Resources", icon: TrendingUp, color: "#34c759" },
+  { id: "tasks", labelZh: "任务中心", labelEn: "Tasks", groupZh: "概览与资源", groupEn: "Overview & Resources", icon: ListChecks, color: "#ff2d55" },
+  { id: "models", labelZh: "模型与档位", labelEn: "Models & Tiers", groupZh: "模型与路由", groupEn: "Models & Routing", icon: Cpu, color: "#af52de" },
+  { id: "modelRules", labelZh: "模型规则", labelEn: "Model Rules", groupZh: "模型与路由", groupEn: "Models & Routing", icon: ShieldCheck, color: "#0096a8" },
+  { id: "modelLimits", labelZh: "限流映射", labelEn: "Rate Limits", groupZh: "模型与路由", groupEn: "Models & Routing", icon: Gauge, color: "#636366" },
+  { id: "quotascan", labelZh: "额度扫描", labelEn: "Quota Scan", groupZh: "模型与路由", groupEn: "Models & Routing", icon: Radar, color: "#32ade6" },
+  { id: "proxies", labelZh: "代理池", labelEn: "Proxies", groupZh: "模型与路由", groupEn: "Models & Routing", icon: Network, color: "#00a896" },
+  { id: "logs", labelZh: "运行日志", labelEn: "Logs", groupZh: "监控与配置", groupEn: "Monitoring & Config", icon: ScrollText, color: "#8e8e93" },
+  { id: "service", labelZh: "服务状态", labelEn: "Service", groupZh: "监控与配置", groupEn: "Monitoring & Config", icon: Activity, color: "#ff3b30" },
 ];
 
 const ACC_COLORS = ["#0a84ff", "#ff9f0a", "#30d158", "#bf5af2", "#ff6482", "#64d2ff", "#ffd60a", "#5e5ce6"];
@@ -389,7 +406,7 @@ export function App() {
   const queryClient = useQueryClient();
   const [base, setBase] = useState(() => localStorage.getItem(LS_BASE) ?? "");
   const [key, setKey] = useState(() => localStorage.getItem(LS_KEY) ?? "");
-  const [showCreds, setShowCreds] = useState(() => !localStorage.getItem(LS_BASE) || !localStorage.getItem(LS_KEY));
+  const [showCreds, setShowCreds] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [showTheme, setShowTheme] = useState(false);
   const [themeColor, setThemeColor] = useState(
@@ -412,6 +429,41 @@ export function App() {
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, []);
+  // appliedRef：服务端设置已成功读回并应用。读失败不置位，后续重试成功还能恢复，
+  // 不能像旧版那样一次失败就永久放弃恢复（主题色变回默认就是这么来的）。
+  const appliedRef = useRef(false);
+  const dirtyPrefsRef = useRef(false); // 用户在恢复完成前改了外观/语言，以用户为准
+  const credsDirtyRef = useRef(false); // 用户已手动填了地址密码，不被迟到的恢复覆盖
+  const prefTimer = useRef<number | undefined>(undefined);
+  const pendingPrefsRef = useRef<{ themeColor: string; themeMode: ThemeMode; lang: Lang } | null>(null);
+  const prefFailToastAt = useRef(0);
+  const flushPrefs = () => {
+    const p = pendingPrefsRef.current;
+    if (!p) return;
+    pendingPrefsRef.current = null;
+    window.clearTimeout(prefTimer.current);
+    void api.saveSettings(p).then((r) => {
+      if (!r.ok && Date.now() - prefFailToastAt.current > 10000) {
+        prefFailToastAt.current = Date.now();
+        showToast(t("外观保存失败，下次打开可能恢复默认", "Appearance save failed — may reset next time"), false);
+      }
+    }).catch(() => {
+      if (Date.now() - prefFailToastAt.current > 10000) {
+        prefFailToastAt.current = Date.now();
+        showToast(t("外观保存失败，下次打开可能恢复默认", "Appearance save failed — may reset next time"), false);
+      }
+    });
+  };
+  useEffect(() => {
+    const onHide = () => flushPrefs();
+    window.addEventListener("pagehide", onHide);
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      window.removeEventListener("pagehide", onHide);
+      document.removeEventListener("visibilitychange", onHide);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     localStorage.setItem(LS_THEME_COLOR, themeColor);
     localStorage.setItem(LS_THEME_MODE, themeMode);
@@ -419,7 +471,76 @@ export function App() {
     document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
     document.documentElement.style.colorScheme = dark ? "dark" : "light";
     document.body.style.backgroundColor = theme.bg;
+    if (appliedRef.current || dirtyPrefsRef.current) {
+      // 防抖落库（取色器拖动会连发），关页面时 pagehide 立即补发，不丢最后一次。
+      pendingPrefsRef.current = { themeColor, themeMode, lang };
+      window.clearTimeout(prefTimer.current);
+      prefTimer.current = window.setTimeout(flushPrefs, 400);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [themeColor, themeMode, lang, dark, theme.bg]);
+  const pickThemeColor = (hex: string) => { dirtyPrefsRef.current = true; setThemeColor(hex); };
+  const pickThemeMode = (m: ThemeMode) => { dirtyPrefsRef.current = true; setThemeMode(m); };
+  const pickLang = (l: Lang) => { dirtyPrefsRef.current = true; setLang(l); };
+
+  // 持久化设置：服务端为准。服务端有地址密码就直接用（localStorage 被清也不丢）；
+  // 服务端没有但本机旧存还在，就迁移上去；两边都没有才弹填写窗。
+  const settingsQ = useQuery({
+    queryKey: ["settings"],
+    queryFn: () => api.getSettings({}),
+    staleTime: Infinity,
+    retry: 2,
+    refetchOnWindowFocus: false,
+  });
+  useEffect(() => {
+    if (appliedRef.current) return;
+    if (settingsQ.isError) {
+      // 不置 appliedRef：下次打开/重试成功后仍能恢复；先按本机缓存决定是否弹窗。
+      if (!credsDirtyRef.current && (!localStorage.getItem(LS_BASE) || !localStorage.getItem(LS_KEY))) setShowCreds(true);
+      return;
+    }
+    const sv = settingsQ.data;
+    if (!sv) return;
+    if (!sv.ok) {
+      if (!credsDirtyRef.current && (!localStorage.getItem(LS_BASE) || !localStorage.getItem(LS_KEY))) setShowCreds(true);
+      return;
+    }
+    appliedRef.current = true;
+    const localBase = localStorage.getItem(LS_BASE) ?? "";
+    const localKey = localStorage.getItem(LS_KEY) ?? "";
+    const migrate: { base?: string; key?: string; themeColor?: string; themeMode?: ThemeMode; lang?: Lang } = {};
+    if (!credsDirtyRef.current) {
+      if (sv.base && sv.key) {
+        setBase(sv.base);
+        setKey(sv.key);
+        localStorage.setItem(LS_BASE, sv.base);
+        localStorage.setItem(LS_KEY, sv.key);
+        setShowCreds(false);
+      } else if (localBase && localKey) {
+        migrate.base = localBase;
+        migrate.key = localKey;
+        setShowCreds(false);
+      } else {
+        setShowCreds(true);
+      }
+    }
+    if (dirtyPrefsRef.current) {
+      // 用户已先改了外观/语言：把当前选择落库，不被服务端旧值覆盖。
+      migrate.themeColor = themeColor;
+      migrate.themeMode = themeMode;
+      migrate.lang = lang;
+    } else {
+      const svColor = parseHex(sv.themeColor);
+      if (svColor) setThemeColor(svColor);
+      else migrate.themeColor = themeColor;
+      if (sv.themeMode === "light" || sv.themeMode === "dark" || sv.themeMode === "auto") setThemeMode(sv.themeMode);
+      else migrate.themeMode = themeMode;
+      if (sv.lang === "zh" || sv.lang === "en") setLang(sv.lang);
+      else migrate.lang = lang;
+    }
+    if (Object.keys(migrate).length > 0) void api.saveSettings(migrate).catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settingsQ.data, settingsQ.isError]);
   const [section, setSection] = useState("accounts");
   const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
@@ -450,13 +571,75 @@ export function App() {
     toastTimer.current = window.setTimeout(() => setToast(null), 3600);
   };
 
+  // 快速路径：核心（overview+波浪+版本）一条连接流水线一次拉完
+  // 立刻渲染，其余板块后台一次补齐。零重试、零等待——旧版三层
+  // 重试叠加是刷新几十秒的来源。
+  const fetchStage = async (only: string[], timeoutMs: number) => {
+    return Promise.race([
+      api.fetchPanel({ base, key, only }),
+      new Promise<never>((_, reject) =>
+        window.setTimeout(() => reject(new Error("panel-timeout")), timeoutMs),
+      ),
+    ]);
+  };
   const panel = useQuery({
     queryKey: ["panel", base, key],
-    queryFn: () => api.fetchPanel({ base, key }),
+    queryFn: () => fetchStage(["overview", "balhist", "update"], 20000),
     enabled: !!base && !!key && !showCreds,
     staleTime: 0,
     retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    placeholderData: (prev) => prev,
   });
+  const [filling, setFilling] = useState(false);
+  const fillTokenRef = useRef("");
+  useEffect(() => {
+    const d = panel.data;
+    if (!d?.ok || !base || !key) return;
+    const token = `${base}|${d.fetchedAt}`;
+    if (fillTokenRef.current === token) return;
+    fillTokenRef.current = token;
+    let cancelled = false;
+    const merge = (r: typeof d) => {
+      queryClient.setQueryData<typeof d>(["panel", base, key], (old) => {
+        if (!old) return r;
+        const sectionErrors = { ...old.sectionErrors, ...r.sectionErrors };
+        for (const name of Object.keys(r.sections)) delete sectionErrors[name];
+        return {
+          ...old,
+          sections: { ...old.sections, ...r.sections },
+          sectionErrors,
+          elapsedMs: old.elapsedMs + r.elapsedMs,
+        };
+      });
+    };
+    void (async () => {
+      setFilling(true);
+      try {
+        const rest = ["usage", "packages", "tasks", "models", "modelRules", "modelLimits", "quotascan", "proxies", "config", "agents", "logs"];
+        const r = await fetchStage(rest, 30000).catch(() => null);
+        if (!cancelled && r?.ok) merge(r);
+      } finally {
+        if (!cancelled) setFilling(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panel.data?.fetchedAt, panel.data?.ok, base, key]);
+  const [refreshSecs, setRefreshSecs] = useState(0);
+  useEffect(() => {
+    if (!panel.isFetching) {
+      setRefreshSecs(0);
+      return;
+    }
+    const t0 = Date.now();
+    setRefreshSecs(0);
+    const iv = window.setInterval(() => setRefreshSecs(Math.floor((Date.now() - t0) / 1000)), 500);
+    return () => window.clearInterval(iv);
+  }, [panel.isFetching]);
 
   const data = panel.data;
   const S: Any = data?.sections ?? {};
@@ -507,24 +690,42 @@ export function App() {
   const refreshing = panel.isFetching;
   const currentSection = SECTIONS.find((s) => s.id === section);
   const currentLabel = currentSection ? t(currentSection.labelZh, currentSection.labelEn) : "";
-  const panelError = !data || data.ok ? null
+  const panelError = panel.isError
+    ? panel.error instanceof Error && panel.error.message === "panel-timeout"
+      ? t("连接超时：确认面板在运行、Tailscale 已连接", "Timed out: check the panel and Tailscale")
+      : t(`刷新失败：${panel.error instanceof Error ? panel.error.message : "未知错误"}`, `Refresh failed: ${panel.error instanceof Error ? panel.error.message : "unknown error"}`)
+    : !data || data.ok ? null
     : data.errorKind === "auth" ? t("密码不对或已失效，重新填写", "Wrong or expired password — please re-enter it")
-    : data.errorKind === "network" ? t("连不上这个地址：确认面板在运行、Tailscale 已连接、地址端口无误", "Cannot reach this address: check the panel is running, Tailscale is connected, and the address/port are right")
+    : data.errorKind === "network" ? t("连不上：确认面板在运行、Tailscale 已连接、地址端口无误", "Unreachable: check the panel is running, Tailscale is connected, and the address/port are right")
     : data.errorKind === "bad_address" ? t("地址格式不对，填如 100.x.x.x:7863", "Bad address format, e.g. 100.x.x.x:7863")
     : data.errorKind === "forbidden" ? t("只有空间所有者能连接面板接口", "Only the space owner can connect to the panel")
     : data.error;
 
   const saveCreds = (b: string, k: string) => {
+    credsDirtyRef.current = true;
     localStorage.setItem(LS_BASE, b);
     localStorage.setItem(LS_KEY, k);
     setBase(b);
     setKey(k);
     setShowCreds(false);
     void queryClient.invalidateQueries({ queryKey: ["panel"] });
+    // 落库结果明确提示：成功说清下次自动连接，失败说清还要重填，不静默。
+    void api.saveSettings({ base: b, key: k }).then((r) => {
+      if (r.ok) {
+        showToast(t("已保存，下次打开自动连接", "Saved — will auto-connect next time"));
+        void queryClient.invalidateQueries({ queryKey: ["settings"] });
+      } else {
+        showToast(t(`保存失败（${r.error ?? "未知错误"}），下次打开可能还要重填`, `Save failed (${r.error ?? "unknown"}), you may need to re-enter next time`), false);
+      }
+    }).catch((e) => showToast(t(`保存失败（${e instanceof Error ? e.message : "未知错误"}），下次打开可能还要重填`, "Save failed, you may need to re-enter next time"), false));
   };
   const clearCreds = () => {
+    credsDirtyRef.current = true;
     localStorage.removeItem(LS_BASE);
     localStorage.removeItem(LS_KEY);
+    void api.clearCreds({}).then((r) => {
+      if (!r.ok) showToast(t("清除失败，保存的地址密码可能还在", "Clear failed — saved credentials may remain"), false);
+    }).catch(() => showToast(t("清除失败，保存的地址密码可能还在", "Clear failed — saved credentials may remain"), false));
     setBase("");
     setKey("");
     setDrawer(false);
@@ -575,7 +776,7 @@ export function App() {
               />
               <span className="num truncate">
                 {refreshing
-                  ? t("刷新中…", "Refreshing…")
+                  ? t(`刷新中… ${refreshSecs} 秒`, `Refreshing… ${refreshSecs}s`)
                   : data?.ok
                     ? t(`${fmtDate(data.fetchedAt)} 更新 · 用时 ${(data.elapsedMs / 1000).toFixed(1)} 秒`, `Updated ${fmtDate(data.fetchedAt)} · ${(data.elapsedMs / 1000).toFixed(1)}s`)
                     : t("未连接", "Not connected")}
@@ -593,7 +794,7 @@ export function App() {
                 type="button"
                 aria-label={l === "zh" ? "切换到中文" : "Switch to English"}
                 aria-pressed={lang === l}
-                onClick={() => setLang(l)}
+                onClick={() => pickLang(l)}
                 className="flex h-8 min-w-7 items-center justify-center rounded-full px-1 text-[12.5px] font-bold transition active:scale-95"
                 style={
                   lang === l
@@ -616,7 +817,7 @@ export function App() {
           </button>
         </div>
 
-        {data && !data.ok && data.errorKind !== "auth" ? (
+        {panelError && !(data && !data.ok && data.errorKind === "auth") ? (
           <div className="glass pop-in mt-3 p-4 text-center" role="alert">
             <p className="font-semibold text-[var(--bad)]">{panelError}</p>
             <div className="mt-3 flex justify-center gap-2">
@@ -663,10 +864,10 @@ export function App() {
             <span className={refreshing ? "spin inline-flex" : "inline-flex"}>
               <Icon d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 1.8v2.7h-2.7" size={16} sw={1.8} />
             </span>
-            {refreshing ? t("刷新中…", "Refreshing…") : t("刷新", "Refresh")}
+            {refreshing ? t(`刷新中… ${refreshSecs} 秒`, `Refreshing… ${refreshSecs}s`) : t("刷新", "Refresh")}
           </button>
           <p className="mt-2 text-center text-xs text-[var(--dim)]">
-            {data?.ok ? t(`接口直连 · 本次用时 ${(data.elapsedMs / 1000).toFixed(1)} 秒`, `Direct API · ${(data.elapsedMs / 1000).toFixed(1)}s this time`) : t("点刷新接口直连拉取全部数据", "Tap Refresh to pull everything via the API")}
+            {refreshing ? t("接口直连拉取中…", "Pulling via API…") : filling ? t("核心数据已到，其余板块补齐中…", "Core data in — loading remaining sections…") : data?.ok ? t(`接口直连 · 本次用时 ${(data.elapsedMs / 1000).toFixed(1)} 秒${Object.keys(data.sectionErrors).length ? ` · ${Object.keys(data.sectionErrors).length} 个板块没拉到，点刷新重试` : ""}`, `Direct API · ${(data.elapsedMs / 1000).toFixed(1)}s${Object.keys(data.sectionErrors).length ? ` · ${Object.keys(data.sectionErrors).length} sections missing — tap Refresh` : ""}`) : t("点刷新接口直连拉取全部数据", "Tap Refresh to pull everything via the API")}
           </p>
         </section>
 
@@ -726,7 +927,16 @@ export function App() {
                           : undefined
                       }
                     >
-                      <Icon d={s.icon} size={18} />
+                      <span
+                        aria-hidden
+                        className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[9px] text-white"
+                        style={{
+                          background: section === s.id ? "rgba(255,255,255,.28)" : s.color,
+                          boxShadow: "inset 0 1px 0 rgba(255,255,255,.35)",
+                        }}
+                      >
+                        <s.icon size={17} strokeWidth={2.2} />
+                      </span>
                       {t(s.labelZh, s.labelEn)}
                     </button>
                   ))}
@@ -740,10 +950,11 @@ export function App() {
               className="glass-soft mt-1.5 flex w-full items-center gap-2.5 rounded-2xl px-3 py-2 text-left transition active:scale-[.98]"
             >
               <span
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] text-[var(--accent)]"
-                style={{ background: "linear-gradient(160deg, var(--accent-soft-strong), var(--accent2-soft))" }}
+                aria-hidden
+                className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[9px] text-white"
+                style={{ background: "var(--accent)", boxShadow: "inset 0 1px 0 rgba(255,255,255,.35)" }}
               >
-                <Icon d="M8 1.8a6.2 6.2 0 1 0 0 12.4c.9 0 1.3-.7 1.3-1.4 0-.8.6-1.2 1.4-1.2h1.1A3.4 3.4 0 0 0 15.2 8C15.2 4.6 12 1.8 8 1.8ZM5.2 5.6h.01M8.2 4.4h.01M11 5.8h.01" size={17} sw={1.6} />
+                <Palette size={17} strokeWidth={2.2} />
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block text-[14px] leading-tight font-bold">{t("外观 · 主题色", "Appearance · Theme")}</span>
@@ -776,7 +987,7 @@ export function App() {
               </div>
               <div className="mt-2 flex items-center gap-1">
                 <button type="button" onClick={() => { setDrawer(false); setShowCreds(true); }} className="glass-btn rounded-full px-3 py-1 text-xs font-semibold">{t("改地址密码", "Edit address & password")}</button>
-                <button type="button" onClick={clearCreds} className="rounded-full px-2.5 py-1 text-xs font-medium text-[var(--dim)] transition-colors hover:text-[var(--bad)]">{t("清除本机保存", "Clear saved")}</button>
+                <button type="button" onClick={clearCreds} className="rounded-full px-2.5 py-1 text-xs font-medium text-[var(--dim)] transition-colors hover:text-[var(--bad)]">{t("清除保存的地址密码", "Clear saved address & password")}</button>
               </div>
               <div className="mt-2.5 text-[11px] tracking-wide text-[var(--dim)]">{t("MuTu 利用 Muse app 制作", "Made by MuTu using the Muse app")}</div>
             </div>
@@ -789,9 +1000,9 @@ export function App() {
           color={themeColor}
           mode={themeMode}
           dark={dark}
-          onColor={setThemeColor}
-          onMode={setThemeMode}
-          onReset={() => { setThemeColor(DEFAULT_COLOR); setThemeMode("auto"); }}
+          onColor={pickThemeColor}
+          onMode={pickThemeMode}
+          onReset={() => { pickThemeColor(DEFAULT_COLOR); pickThemeMode("auto"); }}
           onClose={() => setShowTheme(false)}
         />
       ) : null}
@@ -901,7 +1112,7 @@ function ThemeSheet({
           <div>
             <h2 className="text-xl font-extrabold tracking-tight">{t("外观", "Appearance")}</h2>
             <p className="mt-0.5 text-[13px] text-[var(--dim)]">
-              {t("主题色与明暗，选完立即生效，只存本机", "Theme color & mode — applies instantly, saved on this device")}
+              {t("主题色与明暗，选完立即生效并自动保存", "Theme color & mode — applies instantly and saves automatically")}
             </p>
           </div>
           <button type="button" aria-label={t("关闭", "Close")} onClick={onClose} className="glass-btn flex h-9 w-9 shrink-0 items-center justify-center rounded-full">
@@ -1094,7 +1305,7 @@ function CredsModal({
           ))}
         </ol>
         <p className="mt-2.5 text-xs leading-relaxed text-[var(--dim)]">
-          {t("地址和密码只保存在这台设备浏览器里，不上传；别人打开填他们自己的。", "Address and password stay in this device's browser only — others enter their own.")}
+          {t("地址和密码保存在这个 Space 里（只有你能读），填一次以后不用再填；分享给别人时对方填他们自己的。", "Address and password are saved in this Space (only you can read them) — enter once and never again. Anyone you share with enters their own.")}
         </p>
         {authError ? <p className="mt-2 text-sm font-semibold text-[var(--bad)]">{authError}</p> : null}
         <label className="mt-4 block text-sm font-semibold" htmlFor="wb-base">{t("接口地址", "Panel address")}</label>
@@ -1187,7 +1398,7 @@ function SectionBody({
   }
   const errKey: Record<string, string> = { accounts: "overview", service: "update" };
   const err = sectionErrors[errKey[section] ?? section];
-  const errNote = err ? <p className="mb-2 text-sm font-semibold text-[var(--bad)]">{t(`这一块拉取失败：${err}，点刷新重试`, `Failed to load this section: ${err} — tap Refresh to retry`)}</p> : null;
+  const errNote = err ? <p className="mb-2 text-sm font-semibold text-[var(--bad)]">{t("这一块没拉到，点刷新重试，其余板块不受影响", "This section failed to load — tap Refresh; other sections are unaffected")}</p> : null;
   switch (section) {
     case "accounts":
       return <AccountsSection S={S} accounts={accounts} runOp={runOp} opPending={opPending} errNote={errNote} />;

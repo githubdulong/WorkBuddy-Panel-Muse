@@ -1,9 +1,12 @@
 // WorkBuddy 面板：接口直连代理。
-// 地址与密码只存客户端 localStorage，每次请求随参数传入，服务端不落库、不缓存。
+// 地址与密码持久化在服务端 settings 表（owner-only 读写），客户端打开时取回，
+// 不再只靠 localStorage（webview 存储被系统清理后隔天要重填，就是这次修的问题）。
 // 面板 API 无 CORS 且拦截跨站请求，浏览器无法直连，故由 action 转发：
 // 先试直连，失败再试 Tailscale 代理隧道（出口代理端口 3130）；私有地址反序。
 import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
 import { contracts } from "@space/privileged";
+import * as schema from "./schema";
+import { settings } from "./schema";
 
 const ENDPOINTS: Record<string, string> = {
   overview: "overview",
@@ -49,7 +52,10 @@ function normalizeBase(raw: string): string | null {
     const u = new URL(s);
     if (u.protocol !== "http:" && u.protocol !== "https:") return null;
     let path = u.pathname.replace(/\/+$/, "");
-    if (path.endsWith("/panel")) path = path.slice(0, -"/panel".length);
+    // 用户可能填 host、host/panel、host/panel/api 任意一种，统一剥到根，
+    // 再由 panelFetch 拼 /panel/api/<endpoint>，避免拼成 /panel/api/panel/api/…
+    if (path.endsWith("/panel/api")) path = path.slice(0, -"/panel/api".length);
+    else if (path.endsWith("/panel")) path = path.slice(0, -"/panel".length);
     return `${u.protocol}//${u.host}${path}`;
   } catch {
     return null;
@@ -78,7 +84,7 @@ function isPrivateHost(base: string): boolean {
 
 type FetchResult =
   | { ok: true; status: number; data: unknown }
-  | { ok: false; status: number; error: string; network: boolean };
+  | { ok: false; status: number; error: string; network: boolean; timedOut: boolean };
 
 async function panelFetch(
   ctx: Ctx,
@@ -88,6 +94,7 @@ async function panelFetch(
   method: string,
   body: unknown,
   useProxy: boolean,
+  timeoutMs: number,
 ): Promise<FetchResult> {
   const r = await ctx.executePrivileged(contracts.panelFetch, {
     url: `${base}/panel/api/${path}`,
@@ -95,13 +102,18 @@ async function panelFetch(
     key,
     bodyJson: body !== undefined ? JSON.stringify(body) : null,
     useProxy,
+    timeoutMs,
   });
   return r.ok
     ? { ok: true, status: r.status, data: r.data }
-    : { ok: false, status: r.status, error: r.error, network: r.network };
+    : { ok: false, status: r.status, error: r.error, network: r.network, timedOut: r.timedOut };
 }
 
-// 先用偏好通道并行拉，网络失败的再换另一条通道重试一次。
+// 通道选择：私有/Tailscale 地址只能走隧道代理，公网地址先直连。
+// 快速路径：全部板块一条连接流水线一次发完（见 privileged.ts），
+// 不探活串行、不分轮、不退避重试——那些叠加就是几十秒的来源。
+const TOTAL_BUDGET_MS = 30000;
+
 async function fetchWithFallback(
   ctx: Ctx,
   base: string,
@@ -111,11 +123,13 @@ async function fetchWithFallback(
   body?: unknown,
 ): Promise<FetchResult> {
   const preferProxy = isPrivateHost(base);
-  const first = await panelFetch(ctx, base, key, path, method, body, preferProxy);
-  if (first.ok || !first.network) return first;
-  const second = await panelFetch(ctx, base, key, path, method, body, !preferProxy);
+  const first = await panelFetch(ctx, base, key, path, method, body, preferProxy, 30000);
+  if (first.ok || !first.network || first.timedOut) return first;
+  // 连接层失败（非超时）才换通道；超时可能已执行，POST 不重发。
+  const second = await panelFetch(ctx, base, key, path, method, body, !preferProxy, 15000);
   return second.ok || !second.network ? second : first;
 }
+
 
 const SENSITIVE = /api_?key|(^|_)token$|secret|password|passwd|credential|private_?key|webhook/i;
 function redact(value: unknown): unknown {
@@ -144,9 +158,12 @@ const creds = {
 
 export const Actions = {
   fetchPanel: defineAction({
-    description: "用用户填写的面板地址与密码并行拉取 WorkBuddy 面板全部板块数据（不落库）。",
-    privileged: [contracts.panelFetch],
-    request: z.object(creds),
+    description: "用用户填写的面板地址与密码拉取 WorkBuddy 面板板块数据（可只拉指定板块，不落库）。",
+    privileged: [contracts.panelBatch],
+    request: z.object({
+      ...creds,
+      only: z.array(z.string().max(40)).max(14).optional(),
+    }),
     response: z.object({
       ok: z.boolean(),
       error: z.string().nullable(),
@@ -167,37 +184,57 @@ export const Actions = {
       if (!base) {
         return { ok: false, error: "地址格式不对，填如 100.x.x.x:7863", errorKind: "bad_address" as const, elapsedMs: 0, fetchedAt, sections: {}, sectionErrors: {} };
       }
-      const entries = Object.entries(ENDPOINTS);
-      const results = await Promise.all(
-        entries.map(async ([name, path]) => [name, await fetchWithFallback(ctx, base, args.key, path)] as const),
+      const wanted = (args.only?.length ? args.only : Object.keys(ENDPOINTS)).filter(
+        (n) => n in ENDPOINTS,
       );
+      const names = [...new Set(wanted)];
       const sections: Record<string, unknown> = {};
       const sectionErrors: Record<string, string> = {};
-      let authFailed = false;
-      let networkFailed = 0;
-      for (const [name, r] of results) {
-        if (r.ok) {
-          let data = redact(r.data);
-          if (name === "logs" && data && typeof data === "object") {
-            const d = data as Record<string, unknown>;
-            if (Array.isArray(d.entries)) d.entries = d.entries.slice(-200);
+      const batch = (useProxy: boolean) =>
+        ctx.executePrivileged(contracts.panelBatch, {
+          base,
+          key: args.key,
+          useProxy,
+          items: names.map((name) => ({ name, path: ENDPOINTS[name] ?? name })),
+          concurrency: names.length,
+          deadlineMs: TOTAL_BUDGET_MS,
+        });
+      const absorb = (results: Awaited<ReturnType<typeof batch>>["results"]) => {
+        for (const r of results) {
+          if (r.ok) {
+            let data = redact(r.data);
+            if (r.name === "logs" && data && typeof data === "object") {
+              const d = data as Record<string, unknown>;
+              if (Array.isArray(d.entries)) d.entries = d.entries.slice(-200);
+            }
+            sections[r.name] = data;
+            delete sectionErrors[r.name];
+          } else {
+            // 只下发短码，原始 socket 错误不进界面。
+            sectionErrors[r.name] = r.timedOut ? "timeout" : r.network ? "network" : `http-${r.status}`;
           }
-          sections[name] = data;
-        } else {
-          sectionErrors[name] = r.error;
-          if (r.status === 401 || r.status === 403) authFailed = true;
-          if (r.network) networkFailed += 1;
         }
+      };
+
+      // 一条连接流水线一次拉完。私有地址只走隧道；公网地址直连
+      // 全军覆没（网络层）才换隧道再试一次，不等待、不退避。
+      const preferProxy = isPrivateHost(base);
+      absorb((await batch(preferProxy)).results);
+      if (!preferProxy && Object.keys(sections).length === 0 &&
+          Object.values(sectionErrors).every((e) => e === "network" || e === "timeout")) {
+        for (const k of Object.keys(sectionErrors)) delete sectionErrors[k];
+        absorb((await batch(true)).results);
       }
       const elapsedMs = Date.now() - t0;
-      if (!sections.overview) {
-        if (authFailed) {
-          return { ok: false, error: "密码不对或已失效，重新填写", errorKind: "auth" as const, elapsedMs, fetchedAt, sections, sectionErrors };
-        }
-        if (networkFailed === entries.length) {
-          return { ok: false, error: "连不上这个地址：确认面板在运行、Tailscale 已连接、地址端口无误", errorKind: "network" as const, elapsedMs, fetchedAt, sections, sectionErrors };
-        }
-        return { ok: false, error: sectionErrors.overview ?? "拉取失败", errorKind: "other" as const, elapsedMs, fetchedAt, sections, sectionErrors };
+      const anyOk = Object.keys(sections).length > 0;
+      if (!anyOk) {
+        const authFail = Object.values(sectionErrors).some((e) => e === "http-401" || e === "http-403");
+        return {
+          ok: false,
+          error: authFail ? "密码不对或已失效，重新填写" : "连不上：确认面板在运行、Tailscale 已连接、地址端口无误",
+          errorKind: authFail ? ("auth" as const) : ("network" as const),
+          elapsedMs, fetchedAt, sections, sectionErrors,
+        };
       }
       return { ok: true, error: null, errorKind: null, elapsedMs, fetchedAt, sections, sectionErrors };
     },
@@ -229,7 +266,7 @@ export const Actions = {
       if (!r.ok) {
         return {
           ok: false,
-          error: r.status === 401 ? "密码不对或已失效" : r.network ? "连不上这个地址" : r.error,
+          error: r.status === 401 ? "密码不对或已失效" : r.timedOut ? "操作超时：面板没在 30 秒内响应，稍后刷新确认结果" : r.network ? "连不上这个地址" : r.error,
           message: null,
           data: null,
         };
@@ -242,6 +279,84 @@ export const Actions = {
         else if (typeof d.msg === "string") message = d.msg;
       }
       return { ok: true, error: null, message, data };
+    },
+  }),
+  getSettings: defineAction({
+    description: "读取持久化保存的面板地址、密码与主题/语言偏好（仅所有者）。",
+    request: z.object({}),
+    response: z.object({
+      ok: z.boolean(),
+      error: z.string().nullable(),
+      base: z.string(),
+      key: z.string(),
+      themeColor: z.string(),
+      themeMode: z.string(),
+      lang: z.string(),
+    }),
+    async handler(ctx) {
+      const empty = { base: "", key: "", themeColor: "", themeMode: "", lang: "" };
+      const ownerErr = assertOwner(ctx);
+      if (ownerErr) return { ok: false, error: ownerErr, ...empty };
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(settings).limit(1);
+      const row = rows[0];
+      if (!row) return { ok: true, error: null, ...empty };
+      return {
+        ok: true,
+        error: null,
+        base: row.base,
+        key: row.key,
+        themeColor: row.themeColor,
+        themeMode: row.themeMode,
+        lang: row.lang,
+      };
+    },
+  }),
+
+  saveSettings: defineAction({
+    description: "持久化保存面板地址、密码或主题/语言偏好（仅所有者，只更新传入字段）。",
+    request: z.object({
+      base: z.string().trim().max(300).optional(),
+      key: z.string().max(300).optional(),
+      themeColor: z.string().trim().max(20).optional(),
+      themeMode: z.enum(["auto", "light", "dark"]).optional(),
+      lang: z.enum(["zh", "en"]).optional(),
+    }),
+    response: z.object({ ok: z.boolean(), error: z.string().nullable() }),
+    async handler(ctx, args) {
+      const ownerErr = assertOwner(ctx);
+      if (ownerErr) return { ok: false, error: ownerErr };
+      const patch: Record<string, string | number> = { updatedAt: Date.now() };
+      if (args.base !== undefined) patch.base = args.base;
+      if (args.key !== undefined) patch.key = args.key;
+      if (args.themeColor !== undefined) patch.themeColor = args.themeColor;
+      if (args.themeMode !== undefined) patch.themeMode = args.themeMode;
+      if (args.lang !== undefined) patch.lang = args.lang;
+      const db = ctx.db<typeof schema>();
+      await db
+        .insert(settings)
+        .values({ id: 1, ...patch })
+        .onConflictDoUpdate({ target: settings.id, set: patch });
+      return { ok: true, error: null };
+    },
+  }),
+
+  clearCreds: defineAction({
+    description: "清除持久化保存的面板地址与密码（仅所有者，主题/语言保留）。",
+    request: z.object({}),
+    response: z.object({ ok: z.boolean(), error: z.string().nullable() }),
+    async handler(ctx) {
+      const ownerErr = assertOwner(ctx);
+      if (ownerErr) return { ok: false, error: ownerErr };
+      const db = ctx.db<typeof schema>();
+      await db
+        .insert(settings)
+        .values({ id: 1, base: "", key: "", updatedAt: Date.now() })
+        .onConflictDoUpdate({
+          target: settings.id,
+          set: { base: "", key: "", updatedAt: Date.now() },
+        });
+      return { ok: true, error: null };
     },
   }),
 } satisfies ActionsModule;

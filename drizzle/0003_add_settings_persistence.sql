@@ -1,0 +1,9 @@
+CREATE TABLE settings (
+  id INTEGER PRIMARY KEY,
+  base TEXT NOT NULL DEFAULT '',
+  key TEXT NOT NULL DEFAULT '',
+  theme_color TEXT NOT NULL DEFAULT '',
+  theme_mode TEXT NOT NULL DEFAULT '',
+  lang TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
