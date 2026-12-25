@@ -9,9 +9,9 @@
 
 **No web panel needed — tap Refresh in Muse, direct API, core data in ~2s, all 12 sections in ~5 seconds.**
 
-![UI](https://img.shields.io/badge/UI-Flat_iOS_Black%2FWhite-1c1c1e?style=flat-square)
+![UI](https://img.shields.io/badge/UI-iOS_27_Liquid_Glass-5ac8fa?style=flat-square)
 ![Bilingual](https://img.shields.io/badge/语言-中文_/_EN-34c759?style=flat-square)
-![Theme](https://img.shields.io/badge/外观-明暗跟随系统-8e8e93?style=flat-square)
+![Theme](https://img.shields.io/badge/主题-自选色_+_暗黑模式-af52de?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-ff9500?style=flat-square)
 
 [中文](#-中文) · [English](#-english)
@@ -24,7 +24,7 @@
 
 ### 这是什么
 
-一个运行在 **Muse Space** 里的 WorkBuddy 操作查看面板：黑白扁平 iOS 原生风 UI（系统灰底白卡 / 纯黑深色、无拟物无渐变）、合计积分水位波浪、侧边栏抽屉 12 板块。
+一个运行在 **Muse Space** 里的 WorkBuddy 操作查看面板：液态玻璃 UI、合计积分水位波浪、侧边栏抽屉 12 板块。
 
 > ⚠️ **依赖项目**：[misakano7545/workbuddy2api-panel](https://github.com/misakano7545/workbuddy2api-panel)
 > 实际运行、自动签到、账号池都在它上面；本面板只是 Muse 里的操作查看界面，不替代它。先部署它、登录账号，再用本面板连接。
@@ -46,11 +46,11 @@
 | 📜 运行日志 | 面板运行日志 |
 | ❤️ 服务状态 | 服务健康与版本 |
 
-- ⚫ **黑白扁平 iOS 风**：精致克制、无拟物无 AI 痕迹，状态绿/橙/红小字；已去掉主题色选择器
+- 🎨 **主题色自选**：色块一键换，或自己填色值；自动适配明暗
 - 🌙 **暗黑模式**：跟随系统 / 浅色 / 深色
 - 🌐 **中英双语**：中 / EN 一键切换
 - ⚡ **接口直连**：点「刷新」并行拉取全部板块，实测约 3–4 秒，显示用时
-- 🔐 **密码服务端校验**：地址、密码、明暗与语言持久化保存在 Space 自己的数据库（仅所有者可读），填一次以后不用再填；不预填任何人凭据，分享给别人填他们自己的
+- 🔐 **密码服务端校验**：地址、密码、主题色、明暗与语言持久化保存在 Space 自己的数据库（仅所有者可读），填一次以后不用再填；不预填任何人凭据，分享给别人填他们自己的
 
 ### 教程
 
@@ -76,7 +76,7 @@
 
 ### What is this
 
-A WorkBuddy operations panel that lives in a **Muse Space**: flat black/white iOS-native UI (system-gray/white cards, pure-black dark mode, no skeuomorphism or gradients), total-points water-wave, and a drawer sidebar with 12 sections.
+A WorkBuddy operations panel that lives in a **Muse Space**: iOS 27 liquid-glass UI, total-points water-wave, and a drawer sidebar with 12 sections.
 
 > ⚠️ **Dependency**: [misakano7545/workbuddy2api-panel](https://github.com/misakano7545/workbuddy2api-panel)
 > The actual service, auto check-in and account pool run there. This panel is only the viewing/operating UI inside Muse — deploy the dependency and sign in first.
@@ -86,7 +86,7 @@ A WorkBuddy operations panel that lives in a **Muse Space**: flat black/white iO
 - 🏠 Account pool with total points, health ring and water-wave; usage, points breakdown, balance trend
 - ✅ Task center (check-in, growth tasks), models & tiers, model rules, rate-limit mapping
 - 🔍 Quota scan, proxy pool, run logs, service status — 12 sections in total
-- ⚫ Flat black/white iOS style, theme-color picker removed; 🌙 dark mode (auto / light / dark); settings persist in the Space database
+- 🎨 Custom theme color (swatches or your own hex), 🌙 dark mode (auto / light / dark)
 - 🌐 Bilingual 中 / EN toggle
 - ⚡ Direct API refresh: all sections in parallel, ~3–4 s, elapsed time shown
 - 🔐 Password verified server-side; address & password stored only in your browser, never pre-filled or uploaded
