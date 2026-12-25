@@ -1,5 +1,5 @@
 import { Component, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import {
   Activity,
@@ -513,20 +513,84 @@ export function App() {
     if (data && !data.ok && data.errorKind === "auth") setShowCreds(true);
   }, [data]);
 
-  const op = useMutation({
-    mutationFn: (args: { op: string; uid?: string; label: string }) =>
-      api.panelAction({ base, key, op: args.op, uid: args.uid ?? "" }),
-    onSuccess: (r, args) => {
+  // 操作执行：点了立刻有反馈（toast + 该按钮转「执行中」），只锁自己，
+  // 不再一个慢操作把全部按钮锁死、点了像没反应。破坏性操作先确认。
+  const [pendingOps, setPendingOps] = useState<string[]>([]);
+  const [confirmBox, setConfirmBox] = useState<{ title: string; body: string; run: () => void } | null>(null);
+  const opKeyOf = (opName: string, uid?: string, extra?: OpExtra) =>
+    `${opName}|${uid ?? ""}|${extra?.code ?? ""}|${extra?.value ?? ""}`;
+  const executeOp = async (opName: string, label: string, uid?: string, extra?: OpExtra) => {
+    const k = opKeyOf(opName, uid, extra);
+    if (pendingOps.includes(k)) return;
+    setPendingOps((prev) => [...prev, k]);
+    showToast(t(`${label} 执行中…`, `${label} running…`));
+    try {
+      const r = await api.panelAction({
+        base, key, op: opName, uid: uid ?? "",
+        code: extra?.code ?? "", value: extra?.value ?? "", value2: extra?.value2 ?? "",
+        text: extra?.text ?? "", flag: extra?.flag ?? false,
+        num: extra?.num ?? 0, num2: extra?.num2 ?? 0, num3: extra?.num3 ?? 0,
+        list: extra?.list ?? [],
+      });
       if (r.ok) {
-        showToast(r.message ?? t(`${args.label}已执行`, `${args.label} done`));
-        window.setTimeout(() => void panel.refetch(), 2500);
+        showToast(r.message ?? t(`${label}已执行`, `${label} done`));
+        if (extra?.onData) extra.onData(r.data);
+        window.setTimeout(() => void panel.refetch(), 1200);
       } else {
-        showToast(r.error ?? t(`${args.label}失败`, `${args.label} failed`), false);
+        showToast(r.error ?? t(`${label}失败`, `${label} failed`), false);
       }
-    },
-    onError: (e) => showToast(e instanceof Error ? e.message : t("操作失败", "Action failed"), false),
-  });
-  const runOp = (opName: string, label: string, uid?: string) => op.mutate({ op: opName, label, uid });
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : t("操作失败", "Action failed"), false);
+    } finally {
+      setPendingOps((prev) => prev.filter((x) => x !== k));
+    }
+  };
+  const runOp: RunOp = (opName, label, uid, extra) => {
+    if (extra?.confirm) {
+      setConfirmBox({ title: label, body: extra.confirm, run: () => void executeOp(opName, label, uid, extra) });
+    } else {
+      void executeOp(opName, label, uid, extra);
+    }
+  };
+  const isPending = (opName: string, uid?: string, extra?: OpExtra) =>
+    pendingOps.includes(opKeyOf(opName, uid, extra));
+
+  // 按需补拉板块专属接口（活动/券码/错误汇总等），不拖慢首屏快速路径。
+  const mergeSections = (r: { sections: Record<string, unknown>; sectionErrors: Record<string, string> }) => {
+    queryClient.setQueryData(["panel", base, key], (old: Any) => {
+      if (!old) return old;
+      const sectionErrors = { ...old.sectionErrors, ...r.sectionErrors };
+      for (const name of Object.keys(r.sections)) delete sectionErrors[name];
+      return { ...old, sections: { ...old.sections, ...r.sections }, sectionErrors };
+    });
+  };
+  const fetchExtra = async (names: string[], opts?: { usageHours?: number; balhistDays?: number }) => {
+    if (!base || !key || names.length === 0) return;
+    const r = await fetchStage2(names, opts).catch(() => null);
+    if (r?.ok) mergeSections(r);
+  };
+  const fetchStage2 = (only: string[], opts?: { usageHours?: number; balhistDays?: number }) =>
+    Promise.race([
+      api.fetchPanel({ base, key, only, usageHours: opts?.usageHours, balhistDays: opts?.balhistDays }),
+      new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("panel-timeout")), 30000)),
+    ]);
+  const [usageHours, setUsageHours] = useState(168);
+  const [balhistDays, setBalhistDays] = useState(7);
+  const pickUsageHours = (h: number) => { setUsageHours(h); void fetchExtra(["usage"], { usageHours: h }); };
+  const pickBalhistDays = (d: number) => { setBalhistDays(d); void fetchExtra(["balhist"], { balhistDays: d }); };
+  const SECTION_EXTRAS: Record<string, string[]> = {
+    usage: ["cacheStats", "creditHistory"],
+    tasks: ["campaign", "vouchers", "tasksQueue"],
+    models: ["modelProbes"],
+    logs: ["errorSummary", "requestMetrics"],
+    service: ["cacheStats", "requestMetrics", "errorSummary"],
+  };
+  useEffect(() => {
+    const extras = SECTION_EXTRAS[section] ?? [];
+    const missing = extras.filter((n) => !(n in (panel.data?.sections ?? {})));
+    if (missing.length && panel.data?.ok) void fetchExtra(missing);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [section, panel.data?.ok]);
 
   const total = accounts.reduce((a, c) => a + num(c.credits), 0);
   const healthy = num(ov?.healthy);
@@ -583,6 +647,13 @@ export function App() {
     }).catch((e) => showToast(t(`保存失败（${e instanceof Error ? e.message : "未知错误"}），下次打开可能还要重填`, "Save failed, you may need to re-enter next time"), false));
   };
   const clearCreds = () => {
+    setConfirmBox({
+      title: t("清除保存的地址密码", "Clear saved address & password"),
+      body: t("清除后下次打开要重新填写面板地址和密码。确认清除？", "You will need to re-enter the panel address and password next time. Clear anyway?"),
+      run: doClearCreds,
+    });
+  };
+  const doClearCreds = () => {
     credsDirtyRef.current = true;
     localStorage.removeItem(LS_BASE);
     localStorage.removeItem(LS_KEY);
@@ -738,7 +809,12 @@ export function App() {
               accounts={accounts}
               loading={panel.isPending && !!base}
               runOp={runOp}
-              opPending={op.isPending}
+              isPending={isPending}
+              usageHours={usageHours}
+              pickUsageHours={pickUsageHours}
+              balhistDays={balhistDays}
+              pickBalhistDays={pickBalhistDays}
+              fetchExtra={fetchExtra}
               sectionErrors={data?.sectionErrors ?? {}}
             />
           </SectionBoundary>
@@ -865,6 +941,27 @@ export function App() {
           onSave={saveCreds}
           onClose={base && key ? () => setShowCreds(false) : undefined}
         />
+      ) : null}
+
+      {confirmBox ? (
+        <div className="fixed inset-0 z-[60] flex items-end justify-center p-3 pb-safe sm:items-center">
+          <button type="button" aria-label={t("取消", "Cancel")} onClick={() => setConfirmBox(null)} className="fade-in absolute inset-0" style={{ background: "var(--overlay)" }} />
+          <div className="card pop-in relative w-full max-w-sm p-5" role="alertdialog" aria-modal="true" aria-label={confirmBox.title}>
+            <h2 className="text-[17px] font-semibold">{confirmBox.title}</h2>
+            <p className="mt-1.5 text-sm leading-relaxed text-[var(--dim)]">{confirmBox.body}</p>
+            <div className="mt-4 flex gap-2">
+              <button type="button" onClick={() => setConfirmBox(null)} className="btn-gray flex-1 rounded-full py-2.5 text-sm font-semibold">{t("取消", "Cancel")}</button>
+              <button
+                type="button"
+                onClick={() => { const run = confirmBox.run; setConfirmBox(null); run(); }}
+                className="btn-primary flex-1 rounded-full py-2.5 text-sm font-semibold"
+                style={{ background: "var(--bad)" }}
+              >
+                {t("确认", "Confirm")}
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
 
       {toast ? (
@@ -996,6 +1093,7 @@ function CredsModal({
   const [b, setB] = useState(initialBase);
   const [k, setK] = useState(initialKey);
   const [err, setErr] = useState("");
+  const [showKey, setShowKey] = useState(false);
   useEffect(() => {
     if (!onClose) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
@@ -1047,13 +1145,15 @@ function CredsModal({
           autoCorrect="off"
           spellCheck={false}
           className="cell num mt-1.5 w-full rounded-2xl px-3.5 py-3 text-base outline-none placeholder:text-[var(--dim)]"
+          onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
         />
         <p className="mt-1 text-xs text-[var(--dim)]">{t("Tailscale 地址、局域网地址或域名都行，端口一般 7863；不用带 /panel。", "Tailscale IP, LAN IP or domain all work; port is usually 7863. No /panel suffix needed.")}</p>
         <label className="mt-3 block text-sm font-semibold" htmlFor="wb-key">{t("面板密码", "Panel password")}</label>
+        <div className="relative">
         <input
           id="wb-key"
           aria-label={t("面板密码", "Panel password")}
-          type="password"
+          type={showKey ? "text" : "password"}
           value={k}
           onChange={(e) => setK(e.target.value)}
           placeholder={t("config.json 里的 api_key", "api_key from config.json")}
@@ -1061,9 +1161,13 @@ function CredsModal({
           autoCapitalize="off"
           autoCorrect="off"
           spellCheck={false}
-          className="cell mt-1.5 w-full rounded-2xl px-3.5 py-3 text-base outline-none placeholder:text-[var(--dim)]"
+          className="cell mt-1.5 w-full rounded-2xl px-3.5 py-3 pr-16 text-base outline-none placeholder:text-[var(--dim)]"
           onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
         />
+        <button type="button" aria-label={showKey ? t("隐藏密码", "Hide password") : t("显示密码", "Show password")} onClick={() => setShowKey((v) => !v)} className="absolute top-1/2 right-2 -translate-y-1/3 rounded-full px-2.5 py-1 text-[13px] font-semibold text-[var(--accent)]">
+          {showKey ? t("隐藏", "Hide") : t("显示", "Show")}
+        </button>
+        </div>
         {err ? <p className="mt-2 text-sm font-semibold text-[var(--bad)]">{err}</p> : null}
         <button type="button" onClick={submit} className="btn-primary mt-4 w-full rounded-full py-3 text-[15px] font-semibold">
           {t("保存并连接", "Save & connect")}
@@ -1079,20 +1183,46 @@ function CredsModal({
 
 /* ── 板块 ─────────────────────────────────────────────── */
 
-type RunOp = (op: string, label: string, uid?: string) => void;
+type OpExtra = {
+  code?: string; value?: string; value2?: string; text?: string;
+  flag?: boolean; num?: number; num2?: number; num3?: number; list?: string[];
+  confirm?: string; onData?: (data: unknown) => void;
+};
+type RunOp = (op: string, label: string, uid?: string, extra?: OpExtra) => void;
+type IsPending = (op: string, uid?: string, extra?: OpExtra) => boolean;
 
-function OpBtn({ label, onClick, disabled, primary, ariaLabel }: { label: string; onClick: () => void; disabled?: boolean; primary?: boolean; ariaLabel?: string }) {
+function OpBtn({ label, onClick, disabled, primary, ariaLabel, busy, danger }: { label: string; onClick: () => void; disabled?: boolean; primary?: boolean; ariaLabel?: string; busy?: boolean; danger?: boolean }) {
   return (
     <button
       type="button"
       aria-label={ariaLabel ?? label}
-      disabled={disabled}
+      disabled={disabled || busy}
       onClick={onClick}
       className="btn-gray rounded-full px-3.5 py-1.5 text-[13px] font-medium whitespace-nowrap disabled:opacity-50"
-      style={primary ? { color: "var(--accent)" } : undefined}
+      style={danger ? { color: "var(--bad)" } : primary ? { color: "var(--accent)" } : undefined}
     >
-      {label}
+      {busy ? t("执行中…", "Running…") : label}
     </button>
+  );
+}
+
+function Seg<T extends number>({ value, options, onPick, ariaLabel }: { value: T; options: { v: T; label: string }[]; onPick: (v: T) => void; ariaLabel: string }) {
+  return (
+    <div className="cell inline-flex rounded-full p-0.5" role="group" aria-label={ariaLabel}>
+      {options.map((o) => (
+        <button
+          key={o.v}
+          type="button"
+          aria-label={o.label}
+          aria-pressed={value === o.v}
+          onClick={() => onPick(o.v)}
+          className="rounded-full px-3 py-1 text-[13px] font-medium transition active:scale-95"
+          style={value === o.v ? { background: "var(--thumb)", color: "var(--text)" } : { color: "var(--dim)" }}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -1123,7 +1253,12 @@ function SectionBody({
   accounts,
   loading,
   runOp,
-  opPending,
+  isPending,
+  usageHours,
+  pickUsageHours,
+  balhistDays,
+  pickBalhistDays,
+  fetchExtra,
   sectionErrors,
 }: {
   section: string;
@@ -1131,7 +1266,12 @@ function SectionBody({
   accounts: Any[];
   loading: boolean;
   runOp: RunOp;
-  opPending: boolean;
+  isPending: IsPending;
+  usageHours: number;
+  pickUsageHours: (h: number) => void;
+  balhistDays: number;
+  pickBalhistDays: (d: number) => void;
+  fetchExtra: (names: string[]) => Promise<void>;
   sectionErrors: Record<string, string>;
 }) {
   if (loading && !S.overview) {
@@ -1149,44 +1289,57 @@ function SectionBody({
   const errNote = err ? <p className="mb-2 text-sm font-semibold text-[var(--bad)]">{t("这一块没拉到，点刷新重试，其余板块不受影响", "This section failed to load — tap Refresh; other sections are unaffected")}</p> : null;
   switch (section) {
     case "accounts":
-      return <AccountsSection S={S} accounts={accounts} runOp={runOp} opPending={opPending} errNote={errNote} />;
+      return <AccountsSection S={S} accounts={accounts} runOp={runOp} isPending={isPending} errNote={errNote} />;
     case "usage":
-      return <UsageSection usage={S.usage} errNote={errNote} />;
+      return <UsageSection S={S} errNote={errNote} usageHours={usageHours} pickUsageHours={pickUsageHours} runOp={runOp} isPending={isPending} />;
     case "packages":
       return <PackagesSection packages={S.packages} errNote={errNote} />;
     case "balhist":
-      return <BalhistSection balhist={S.balhist} errNote={errNote} />;
+      return <BalhistSection balhist={S.balhist} errNote={errNote} days={balhistDays} pickDays={pickBalhistDays} />;
     case "tasks":
-      return <TasksSection tasks={S.tasks} runOp={runOp} opPending={opPending} errNote={errNote} />;
+      return <TasksSection S={S} runOp={runOp} isPending={isPending} errNote={errNote} fetchExtra={fetchExtra} />;
     case "models":
-      return <ModelsSection models={S.models} errNote={errNote} />;
+      return <ModelsSection S={S} accounts={accounts} runOp={runOp} isPending={isPending} errNote={errNote} fetchExtra={fetchExtra} />;
     case "modelRules":
-      return <ModelRulesSection data={S.modelRules} accounts={accounts} errNote={errNote} />;
+      return <ModelRulesSection data={S.modelRules} accounts={accounts} runOp={runOp} isPending={isPending} errNote={errNote} />;
     case "modelLimits":
-      return <ModelLimitsSection data={S.modelLimits} errNote={errNote} />;
+      return <ModelLimitsSection data={S.modelLimits} runOp={runOp} isPending={isPending} errNote={errNote} fetchExtra={fetchExtra} />;
     case "quotascan":
-      return <QuotascanSection data={S.quotascan} runOp={runOp} opPending={opPending} errNote={errNote} />;
+      return <QuotascanSection data={S.quotascan} accounts={accounts} runOp={runOp} isPending={isPending} errNote={errNote} />;
     case "proxies":
-      return <ProxiesSection data={S.proxies} runOp={runOp} opPending={opPending} errNote={errNote} />;
+      return <ProxiesSection data={S.proxies} accounts={accounts} runOp={runOp} isPending={isPending} errNote={errNote} />;
     case "logs":
-      return <LogsSection data={S.logs} errNote={errNote} />;
+      return <LogsSection S={S} runOp={runOp} isPending={isPending} errNote={errNote} fetchExtra={fetchExtra} />;
     case "service":
-      return <ServiceSection S={S} runOp={runOp} opPending={opPending} />;
+      return <ServiceSection S={S} runOp={runOp} isPending={isPending} fetchExtra={fetchExtra} />;
     default:
       return null;
   }
 }
 
 function accountState(a: Any): { label: string; tone: "ok" | "warn" | "bad" | "dim" } {
-  if (a.disabled) return { label: t("已禁用", "Disabled"), tone: "dim" };
-  if (a.cooling) return { label: t("冷却中", "Cooling down"), tone: "warn" };
+  if (a.disabled) return { label: t("已禁用", "Disabled"), tone: "bad" };
+  if (a.cooling) return { label: t(`冷却中${num(a.cool_remaining_sec) > 0 ? ` ${fmtDur(a.cool_remaining_sec)}` : ""}`, "Cooling down"), tone: "warn" };
+  if (a.paused) return { label: t("已暂停选号", "Paused"), tone: "dim" };
   if (a.auth_state && a.auth_state !== "ok") return { label: String(a.auth_state), tone: "bad" };
   if (num(a.consecutive_fails) > 0) return { label: t(`连败 ${num(a.consecutive_fails)}`, `${num(a.consecutive_fails)} fails in a row`), tone: "warn" };
   return { label: t("健康", "Healthy"), tone: "ok" };
 }
 
-function AccountsSection({ S, accounts, runOp, opPending, errNote }: { S: Any; accounts: Any[]; runOp: RunOp; opPending: boolean; errNote: ReactNode }) {
+function AccountsSection({ S, accounts, runOp, isPending, errNote }: { S: Any; accounts: Any[]; runOp: RunOp; isPending: IsPending; errNote: ReactNode }) {
   const ov = S.overview;
+  const [editUid, setEditUid] = useState<string | null>(null);
+  const [remark, setRemark] = useState("");
+  const [group, setGroup] = useState("");
+  const bulk: [string, string, boolean?][] = [
+    ["checkinAll", t("全部签到", "Check in all"), true],
+    ["balanceAll", t("刷新余额", "Refresh balances")],
+    ["activityAll", t("活跃上报", "Activity ping")],
+    ["travelAll", t("旅行巡检", "Travel check")],
+    ["keepaliveAll", t("全部保活", "Keepalive all")],
+    ["reloadAccounts", t("重载账号", "Reload accounts")],
+    ["restrictionRelease", t("释放风控连坐", "Release restriction")],
+  ];
   return (
     <Card
       title={t("账号池", "Accounts")}
@@ -1195,11 +1348,9 @@ function AccountsSection({ S, accounts, runOp, opPending, errNote }: { S: Any; a
     >
       {errNote}
       <div className="mb-3 flex flex-wrap gap-2">
-        <OpBtn label={t("全部签到", "Check in all")} primary disabled={opPending} onClick={() => runOp("checkinAll", t("全部签到", "Check in all"))} />
-        <OpBtn label={t("刷新余额", "Refresh balances")} disabled={opPending} onClick={() => runOp("balanceAll", t("刷新余额", "Refresh balances"))} />
-        <OpBtn label={t("活跃上报", "Activity ping")} disabled={opPending} onClick={() => runOp("activityAll", t("活跃上报", "Activity ping"))} />
-        <OpBtn label={t("旅行巡检", "Travel check")} disabled={opPending} onClick={() => runOp("travelAll", t("旅行巡检", "Travel check"))} />
-        <OpBtn label={t("全部保活", "Keepalive all")} disabled={opPending} onClick={() => runOp("keepaliveAll", t("全部保活", "Keepalive all"))} />
+        {bulk.map(([opName, label, primary]) => (
+          <OpBtn key={opName} label={label} primary={primary} busy={isPending(opName)} onClick={() => runOp(opName, label)} />
+        ))}
       </div>
       {accounts.length === 0 ? (
         <Empty text={t("暂无账号数据，点刷新拉取", "No account data yet — tap Refresh")} />
@@ -1208,14 +1359,32 @@ function AccountsSection({ S, accounts, runOp, opPending, errNote }: { S: Any; a
           {accounts.map((a, i) => {
             const st = accountState(a);
             const pct = num(a.credits_total) > 0 ? (num(a.credits) / num(a.credits_total)) * 100 : 0;
+            const personal = !a.enterprise && !a.api_key;
+            const frozen = !!a.disabled || !!a.cooling;
+            const name = a.remark || a.nickname || a.uid;
+            const btn = (opName: string, label: string, extra?: OpExtra, opts?: { primary?: boolean; danger?: boolean }) => (
+              <OpBtn
+                key={opName + label}
+                label={label}
+                primary={opts?.primary}
+                danger={opts?.danger}
+                ariaLabel={t(`${name} ${label}`, `${label} ${name}`)}
+                busy={isPending(opName, a.uid, extra)}
+                onClick={() => runOp(opName, t(`${name} ${label}`, `${label} ${name}`), a.uid, extra)}
+              />
+            );
             return (
               <div key={a.uid ?? i} className="cell rounded-2xl p-3.5">
                 <div className="flex items-center gap-2">
                   <span className="h-3 w-3 shrink-0 rounded-[4px]" style={{ background: ACC_COLORS[i % ACC_COLORS.length] }} />
-                  <span className="min-w-0 flex-1 truncate font-semibold">{a.nickname ?? a.uid}</span>
-                  {a.realm ? <Chip tone="blue">{a.realm === "cn" ? t("国内", "CN") : String(a.realm)}</Chip> : null}
+                  <span className="min-w-0 flex-1 truncate font-semibold">{name}</span>
+                  {a.group ? <Chip tone="dim">{String(a.group)}</Chip> : null}
+                  {a.realm ? <Chip tone="blue">{a.realm === "cn" ? t("国内", "CN") : a.realm === "global" ? t("国际", "Global") : String(a.realm)}</Chip> : null}
+                  {a.enterprise ? <Chip tone="dim">{t("企业版", "Enterprise")}</Chip> : null}
+                  {a.api_key ? <Chip tone="dim">API Key</Chip> : null}
                   <span className="shrink-0 text-[13px] font-semibold" style={{ color: st.tone === "ok" ? "var(--ok)" : st.tone === "warn" ? "var(--warn)" : st.tone === "bad" ? "var(--bad)" : "var(--dim)" }}>● {st.label}</span>
                 </div>
+                {a.remark && a.nickname ? <div className="mt-0.5 truncate text-xs text-[var(--dim)]">{a.nickname} · {String(a.uid).slice(0, 8)}</div> : null}
                 <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-1">
                   <span className="num text-[25px] leading-none font-semibold">{fmt(a.credits)}</span>
                   <span className="num text-sm text-[var(--dim)]">/ {fmt(a.credits_total)} {t("积分", "credits")}</span>
@@ -1229,23 +1398,55 @@ function AccountsSection({ S, accounts, runOp, opPending, errNote }: { S: Any; a
                   <Bar value={pct} max={100} color={ACC_COLORS[i % ACC_COLORS.length]!} />
                 </div>
                 <div className="mt-2.5 flex flex-wrap gap-1.5">
-                  <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap" style={{ color: a.checkin_done ? "var(--ok)" : "var(--warn)" }}>{a.checkin_done ? t("✓ 今日已签到", "✓ Checked in today") : t("今日未签到", "Not checked in")}</span>
+                  {personal ? (
+                    <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap" style={{ color: a.checkin_done ? "var(--ok)" : "var(--warn)" }}>{a.checkin_done ? t("✓ 今日已签到", "✓ Checked in today") : t("今日未签到", "Not checked in")}</span>
+                  ) : null}
                   <Chip tone="dim">{t("今日已耗", "Spent today")} <span className="num">{fmt1(a.daily_credit_spent)}</span></Chip>
                   <Chip tone="dim">{t("令牌到期", "Token expires")} {fmtDay(a.access_expires)}</Chip>
                   {a.token_usage ? <Chip tone="dim">{t("请求", "Requests")} <span className="num">{fmt(a.token_usage.request_count)}</span> · {fmtK(a.token_usage.total_tokens)} tokens</Chip> : null}
                   {a.token_usage?.last_model ? <Chip tone="dim">{String(a.token_usage.last_model)}</Chip> : null}
                   {num(a.in_flight) > 0 ? <Chip tone="blue">{t("在途", "In flight")} {num(a.in_flight)}/{num(a.in_flight_max)}</Chip> : null}
+                  {a.disabled_reason ? <Chip tone="bad">{String(a.disabled_reason)}</Chip> : null}
+                  {Array.isArray(a.rate_limited_models) && a.rate_limited_models.length ? (
+                    <Chip tone="warn">{t("模型限流", "Model limited")} {a.rate_limited_models.map((m: Any) => m.model).join(", ")}</Chip>
+                  ) : null}
                 </div>
                 <div className="mt-2.5 flex flex-wrap gap-2">
-                  <OpBtn label={t("签到", "Check in")} ariaLabel={t(`${a.nickname} 签到`, `Check in ${a.nickname}`)} disabled={opPending} onClick={() => runOp("checkin", t(`${a.nickname} 签到`, `Check in ${a.nickname}`), a.uid)} />
-                  <OpBtn label={t("刷新余额", "Refresh balance")} ariaLabel={t(`${a.nickname} 刷新余额`, `Refresh balance ${a.nickname}`)} disabled={opPending} onClick={() => runOp("balance", t(`${a.nickname} 刷新余额`, `Refresh balance ${a.nickname}`), a.uid)} />
-                  {a.disabled ? (
-                    <OpBtn label={t("恢复", "Resume")} ariaLabel={t(`${a.nickname} 恢复`, `Resume ${a.nickname}`)} disabled={opPending} onClick={() => runOp("resume", t(`${a.nickname} 恢复`, `Resume ${a.nickname}`), a.uid)} />
-                  ) : (
-                    <OpBtn label={t("暂停", "Pause")} ariaLabel={t(`${a.nickname} 暂停`, `Pause ${a.nickname}`)} disabled={opPending} onClick={() => runOp("pause", t(`${a.nickname} 暂停`, `Pause ${a.nickname}`), a.uid)} />
-                  )}
-                  {st.tone === "bad" ? <OpBtn label={t("复活", "Revive")} ariaLabel={t(`${a.nickname} 复活`, `Revive ${a.nickname}`)} disabled={opPending} onClick={() => runOp("revive", t(`${a.nickname} 复活`, `Revive ${a.nickname}`), a.uid)} /> : null}
+                  {personal ? btn("checkin", a.checkin_done ? t("已签", "Checked in") : t("签到", "Check in")) : null}
+                  {btn("balance", a.enterprise ? t("额度", "Quota") : t("刷新余额", "Refresh balance"))}
+                  {personal ? btn("travel", t("旅行", "Travel")) : null}
+                  {frozen ? btn("probeBan", t("探活", "Probe")) : null}
+                  {a.cooling ? btn("clearCooldown", t("解冷却", "Clear cooldown")) : null}
+                  {frozen
+                    ? btn("revive", t("解冻", "Revive"), undefined, { primary: true })
+                    : a.paused
+                      ? btn("resume", t("恢复选号", "Resume"), undefined, { primary: true })
+                      : btn("pause", t("暂停选号", "Pause"))}
+                  {!a.disabled
+                    ? btn("disable", t("禁用", "Disable"), { confirm: t("禁用后该账号不再参与选号，保号任务默认也跳过，需手动解冻恢复。只是临时让位请用「暂停选号」。确认禁用？", "A disabled account leaves rotation and keepalive tasks until manually revived. Use Pause for a temporary break. Disable anyway?") })
+                    : null}
+                  <OpBtn
+                    label={t("备注/分组", "Remark/Group")}
+                    ariaLabel={t(`${name} 备注分组`, `Remark and group ${name}`)}
+                    onClick={() => {
+                      if (editUid === a.uid) setEditUid(null);
+                      else { setEditUid(a.uid); setRemark(a.remark ?? ""); setGroup(a.group ?? ""); }
+                    }}
+                  />
+                  {btn("remove", t("移除", "Remove"), { confirm: t("移除账号将删除池状态与凭证文件，且不可恢复。确认移除？", "Removing deletes the pool state and credential file irreversibly. Remove anyway?") }, { danger: true })}
                 </div>
+                {editUid === a.uid ? (
+                  <div className="mt-2.5 flex flex-col gap-2">
+                    <div className="flex gap-2">
+                      <input aria-label={t("备注", "Remark")} value={remark} onChange={(e) => setRemark(e.target.value)} placeholder={t("备注（空=清除）", "Remark (empty clears)")} className="min-w-0 flex-1 rounded-full bg-[var(--surface)] px-3.5 py-2 text-sm outline-none placeholder:text-[var(--dim)]" />
+                      <OpBtn label={t("保存备注", "Save remark")} primary busy={isPending("remark", a.uid, { value: remark })} onClick={() => runOp("remark", t(`${name} 保存备注`, `Save remark ${name}`), a.uid, { value: remark })} />
+                    </div>
+                    <div className="flex gap-2">
+                      <input aria-label={t("分组", "Group")} value={group} onChange={(e) => setGroup(e.target.value)} placeholder={t("分组（空=取消分组）", "Group (empty clears)")} className="min-w-0 flex-1 rounded-full bg-[var(--surface)] px-3.5 py-2 text-sm outline-none placeholder:text-[var(--dim)]" />
+                      <OpBtn label={t("保存分组", "Save group")} primary busy={isPending("group", a.uid, { value: group })} onClick={() => runOp("group", t(`${name} 保存分组`, `Save group ${name}`), a.uid, { value: group })} />
+                    </div>
+                  </div>
+                ) : null}
               </div>
             );
           })}
@@ -1255,18 +1456,37 @@ function AccountsSection({ S, accounts, runOp, opPending, errNote }: { S: Any; a
   );
 }
 
-function UsageSection({ usage, errNote }: { usage: Any; errNote: ReactNode }) {
-  // 注意：不能命名为 t，会遮蔽全局翻译函数 t() 导致整页崩溃白屏
+function UsageSection({ S, errNote, usageHours, pickUsageHours, runOp, isPending }: { S: Any; errNote: ReactNode; usageHours: number; pickUsageHours: (h: number) => void; runOp: RunOp; isPending: IsPending }) {
+  const usage = S.usage;
   const tot = usage?.totals ?? {};
   const byModel: Any[] = Array.isArray(usage?.by_model) ? [...usage.by_model].sort((x, y) => num(y.credits) - num(x.credits)) : [];
   const byAccount: Any[] = Array.isArray(usage?.by_account) ? usage.by_account : [];
   const series: Any[] = Array.isArray(usage?.series) ? usage.series : [];
   const maxCredits = Math.max(1, ...byModel.map((m) => num(m.credits)));
   const maxReq = Math.max(1, ...series.map((s) => num(s.requests)));
+  const rangeLabel = usageHours <= 24 ? t("近 24 小时", "Last 24 hours") : usageHours <= 72 ? t("近 3 天", "Last 3 days") : usageHours <= 168 ? t("近 7 天", "Last 7 days") : t("近 30 天", "Last 30 days");
+  const cacheRows: Any[] = Array.isArray(S.cacheStats?.data) ? S.cacheStats.data : Array.isArray(S.cacheStats?.data?.models) ? S.cacheStats.data.models : [];
   return (
     <>
-      <Card title={t("用量", "Usage")} sub={usage?.since ? t(`近 7 天 · 自 ${fmtDate(usage.since)}`, `Last 7 days · since ${fmtDate(usage.since)}`) : t("近 7 天", "Last 7 days")}>
+      <Card
+        title={t("用量", "Usage")}
+        sub={usage?.since ? `${rangeLabel} · ${t("自", "since")} ${fmtDate(usage.since)}` : rangeLabel}
+        right={<OpBtn label={t("立即落盘", "Save now")} busy={isPending("usageSave")} onClick={() => runOp("usageSave", t("用量落盘", "Save usage"))} />}
+      >
         {errNote}
+        <div className="mb-3">
+          <Seg
+            ariaLabel={t("用量时间范围", "Usage range")}
+            value={usageHours}
+            onPick={pickUsageHours}
+            options={[
+              { v: 24, label: t("24 小时", "24h") },
+              { v: 72, label: t("3 天", "3d") },
+              { v: 168, label: t("7 天", "7d") },
+              { v: 720, label: t("30 天", "30d") },
+            ]}
+          />
+        </div>
         {!usage ? (
           <Empty text={t("暂无用量数据", "No usage data yet")} />
         ) : (
@@ -1334,6 +1554,21 @@ function UsageSection({ usage, errNote }: { usage: Any; errNote: ReactNode }) {
           </div>
         </Card>
       ) : null}
+      {cacheRows.length ? (
+        <Card title={t("模型缓存统计", "Model cache stats")} sub={t("缓存存活样本与建议 TTL", "Cache lifetime samples & suggested TTL")}>
+          <div className="flex flex-col gap-1.5 text-sm">
+            {cacheRows.slice(0, 12).map((r: Any, i: number) => (
+              <div key={r.model ?? i} className="flex items-baseline gap-2">
+                <span className="min-w-0 flex-1 truncate font-semibold">{r.model ?? r.name ?? `—`}</span>
+                <span className="num text-xs text-[var(--dim)]">
+                  {r.samples !== undefined ? `${t("样本", "samples")} ${fmt(r.samples)} · ` : ""}
+                  {r.suggested_ttl_sec !== undefined ? `TTL ${fmt(r.suggested_ttl_sec)}s` : r.ttl_sec !== undefined ? `TTL ${fmt(r.ttl_sec)}s` : ""}
+                </span>
+              </div>
+            ))}
+          </div>
+        </Card>
+      ) : null}
     </>
   );
 }
@@ -1381,10 +1616,25 @@ function PackagesSection({ packages, errNote }: { packages: Any; errNote: ReactN
   );
 }
 
-function BalhistSection({ balhist, errNote }: { balhist: Any; errNote: ReactNode }) {
+function BalhistSection({ balhist, errNote, days, pickDays }: { balhist: Any; errNote: ReactNode; days: number; pickDays: (d: number) => void }) {
   const series: Any[] = Array.isArray(balhist?.series) ? balhist.series : [];
   return (
-    <Card title={t("余额趋势", "Balance Trend")} sub={t("近 7 天 · 每账号一条线", "Last 7 days · one line per account")}>
+    <Card
+      title={t("余额趋势", "Balance Trend")}
+      sub={t(`近 ${days} 天 · 每账号一条线`, `Last ${days} days · one line per account`)}
+      right={
+        <Seg
+          ariaLabel={t("余额趋势天数", "Balance trend days")}
+          value={days}
+          onPick={pickDays}
+          options={[
+            { v: 7, label: t("7 天", "7d") },
+            { v: 14, label: t("14 天", "14d") },
+            { v: 30, label: t("30 天", "30d") },
+          ]}
+        />
+      }
+    >
       {errNote}
       {series.length === 0 ? (
         <Empty text={t("暂无余额历史", "No balance history yet")} />
@@ -1398,6 +1648,7 @@ function BalhistSection({ balhist, errNote }: { balhist: Any; errNote: ReactNode
                 <div className="flex items-baseline gap-2">
                   <span className="h-3 w-3 rounded-[4px]" style={{ background: ACC_COLORS[i % ACC_COLORS.length] }} />
                   <span className="flex-1 truncate font-semibold">{s.name}</span>
+                  {s.realm ? <Chip tone="blue">{s.realm === "cn" ? t("国内", "CN") : t("国际", "Global")}</Chip> : null}
                   <span className="num text-lg font-semibold">{fmt(s.current)}</span>
                   <span className="num text-sm font-semibold" style={{ color: num(s.change) < 0 ? "var(--bad)" : "var(--ok)" }}>{signed(num(s.change))}</span>
                 </div>
@@ -1417,65 +1668,190 @@ function BalhistSection({ balhist, errNote }: { balhist: Any; errNote: ReactNode
   );
 }
 
-function TasksSection({ tasks, runOp, opPending, errNote }: { tasks: Any; runOp: RunOp; opPending: boolean; errNote: ReactNode }) {
+function TasksSection({ S, runOp, isPending, errNote, fetchExtra }: { S: Any; runOp: RunOp; isPending: IsPending; errNote: ReactNode; fetchExtra: (names: string[]) => Promise<void> }) {
+  const tasks = S.tasks;
   const accs: Any[] = Array.isArray(tasks?.accounts) ? tasks.accounts : [];
+  const queue = S.tasksQueue;
+  const campaign = S.campaign;
+  const campAccs: Any[] = Array.isArray(campaign?.accounts) ? campaign.accounts : [];
+  const readyUids = campAccs.filter((a) => Array.isArray(a.ready) && a.ready.length).map((a) => String(a.uid));
+  const voucherAccs: Any[] = Array.isArray(S.vouchers?.accounts) ? S.vouchers.accounts : [];
+  const [conc, setConc] = useState(1);
   return (
-    <Card
-      title={t("任务中心", "Tasks")}
-      sub={tasks?.age_sec !== undefined ? t(`数据 ${fmtDur(tasks.age_sec)}前${tasks.refreshing ? " · 后台刷新中" : ""}`, `Data from ${fmtDur(tasks.age_sec)} ago${tasks.refreshing ? " · refreshing in background" : ""}`) : t("成长任务与奖励", "Growth tasks & rewards")}
-      right={<OpBtn label={t("扫描待办", "Scan pending")} disabled={opPending} onClick={() => runOp("tasksScanAll", t("扫描待办", "Scan pending"))} />}
-    >
-      {errNote}
-      {accs.length === 0 ? (
-        <Empty text={t("暂无任务数据", "No task data yet")} />
-      ) : (
-        <div className="flex flex-col gap-3">
-          {accs.map((a, i) => (
-            <div key={a.uid ?? i} className="cell rounded-2xl p-3.5">
-              <div className="flex items-center gap-2">
-                <span className="h-3 w-3 rounded-[4px]" style={{ background: ACC_COLORS[i % ACC_COLORS.length] }} />
-                <span className="flex-1 truncate font-semibold">{a.nickname}</span>
-                {num(a.claimable) > 0 ? <Chip tone="ok">{t("可领", "Claimable")} {num(a.claimable)}</Chip> : null}
-                {num(a.pending) > 0 ? <Chip tone="warn">{t("待办", "Pending")} {num(a.pending)}</Chip> : null}
-                <Chip tone="dim">{t("已领", "Claimed")} {num(a.claimed)}</Chip>
-              </div>
-              <div className="mt-2 flex flex-col gap-1.5">
-                {(Array.isArray(a.tasks) ? a.tasks : []).map((task: Any, j: number) => (
-                  <div key={task.task_code ?? j} className="flex items-center gap-2 text-sm">
-                    <span className="min-w-0 flex-1 truncate" title={task.task_desc ?? task.description ?? ""}>{task.title ?? task.task_code}</span>
-                    {num(task.credit) > 0 ? <span className="num text-xs font-semibold text-[var(--warn)]">+{fmt(task.credit)} {t("分", "cr")}</span> : null}
-                    <Chip tone={task.claimed || task.accept_status === "claimed" ? "ok" : task.accept_status === "accepted" ? "blue" : "dim"}>
-                      {task.claimed || task.accept_status === "claimed" ? t("已领取", "Claimed") : task.accept_status === "accepted" ? t(`进行中 ${num(task.current)}/${num(task.target)}`, `In progress ${num(task.current)}/${num(task.target)}`) : t("未接取", "Not accepted")}
-                    </Chip>
-                  </div>
-                ))}
-              </div>
-              <div className="mt-2.5 flex gap-2">
-                <OpBtn label={t("一键接取", "Accept all")} ariaLabel={t(`${a.nickname} 一键接取`, `Accept all for ${a.nickname}`)} disabled={opPending} onClick={() => runOp("tasksAcceptAll", t(`${a.nickname} 一键接取`, `Accept all for ${a.nickname}`), a.uid)} />
-                <OpBtn label={t("一键自动", "Auto all")} ariaLabel={t(`${a.nickname} 一键自动`, `Auto all for ${a.nickname}`)} primary disabled={opPending} onClick={() => runOp("tasksAutoAll", t(`${a.nickname} 一键自动`, `Auto all for ${a.nickname}`), a.uid)} />
-              </div>
-            </div>
-          ))}
+    <>
+      <Card
+        title={t("任务中心", "Tasks")}
+        sub={tasks?.age_sec !== undefined ? t(`数据 ${fmtDur(tasks.age_sec)}前${tasks.refreshing ? " · 后台刷新中" : ""}`, `Data from ${fmtDur(tasks.age_sec)} ago${tasks.refreshing ? " · refreshing in background" : ""}`) : t("成长任务与奖励", "Growth tasks & rewards")}
+        right={
+          <div className="flex shrink-0 gap-2">
+            <OpBtn label={t("扫描待办", "Scan pending")} busy={isPending("tasksScanAll")} onClick={() => runOp("tasksScanAll", t("扫描待办", "Scan pending"))} />
+            <OpBtn
+              label={t("执行全部待办", "Run all pending")}
+              primary
+              busy={isPending("tasksRunQueue", undefined, { num: conc })}
+              onClick={() =>
+                runOp("tasksRunQueue", t("执行全部待办", "Run all pending"), undefined, {
+                  num: conc,
+                  confirm: t(`扫描全部账号待办并排队执行（账号并发 ${conc}，账号内串行）。含真实对话的任务耗时较长，确认继续？`, `Scan all accounts and queue pending tasks (concurrency ${conc}). Some tasks run real chats and take a while. Continue?`),
+                })
+              }
+            />
+          </div>
+        }
+      >
+        {errNote}
+        <div className="mb-3 flex items-center gap-2 text-sm">
+          <span className="text-[var(--dim)]">{t("队列并发", "Queue concurrency")}</span>
+          <Seg ariaLabel={t("队列并发", "Queue concurrency")} value={conc} onPick={setConc} options={[1, 2, 3, 4].map((v) => ({ v, label: String(v) }))} />
+          {queue?.running ? <Chip tone="blue">{t("队列执行中", "Queue running")}</Chip> : null}
         </div>
-      )}
-    </Card>
+        {Array.isArray(queue?.items) && queue.items.length ? (
+          <div className="mb-3 flex flex-col gap-1 text-[13px]">
+            {queue.items.slice(0, 20).map((it: Any, i: number) => (
+              <div key={i} className="flex items-baseline gap-2">
+                <span className="min-w-0 flex-1 truncate">{it.nickname} · {it.title ?? it.code}</span>
+                <span className="shrink-0 font-semibold" style={{ color: it.status === "done" ? "var(--ok)" : it.status === "error" ? "var(--bad)" : it.status === "running" ? "var(--accent)" : "var(--dim)" }}>{String(it.status)}</span>
+              </div>
+            ))}
+          </div>
+        ) : null}
+        {accs.length === 0 ? (
+          <Empty text={t("暂无任务数据", "No task data yet")} />
+        ) : (
+          <div className="flex flex-col gap-3">
+            {accs.map((a, i) => (
+              <div key={a.uid ?? i} className="cell rounded-2xl p-3.5">
+                <div className="flex items-center gap-2">
+                  <span className="h-3 w-3 rounded-[4px]" style={{ background: ACC_COLORS[i % ACC_COLORS.length] }} />
+                  <span className="flex-1 truncate font-semibold">{a.nickname}</span>
+                  {num(a.claimable) > 0 ? <Chip tone="ok">{t("可领", "Claimable")} {num(a.claimable)}</Chip> : null}
+                  {num(a.pending) > 0 ? <Chip tone="warn">{t("待办", "Pending")} {num(a.pending)}</Chip> : null}
+                  <Chip tone="dim">{t("已领", "Claimed")} {num(a.claimed)}</Chip>
+                </div>
+                {a.error ? <p className="mt-1.5 text-[13px] font-semibold text-[var(--bad)]">{String(a.error)}</p> : null}
+                <div className="mt-2 flex flex-col gap-1.5">
+                  {(Array.isArray(a.tasks) ? a.tasks : []).map((task: Any, j: number) => {
+                    const code = String(task.task_code ?? task.code ?? "");
+                    const claimed = task.claimed || task.accept_status === "claimed";
+                    const accepted = task.accept_status === "accepted";
+                    return (
+                      <div key={code || j} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                        <span className="min-w-0 flex-1 truncate" title={task.task_desc ?? task.description ?? ""}>{task.title ?? code}</span>
+                        {num(task.credit) > 0 ? <span className="num text-xs font-semibold text-[var(--warn)]">+{fmt(task.credit)} {t("分", "cr")}</span> : null}
+                        <Chip tone={claimed ? "ok" : task.claimable ? "warn" : accepted ? "blue" : "dim"}>
+                          {claimed ? t("已领取", "Claimed") : task.claimable ? t("可领取", "Claimable") : accepted ? t(`进行中 ${num(task.current)}/${num(task.target)}`, `In progress ${num(task.current)}/${num(task.target)}`) : t("未接取", "Not accepted")}
+                        </Chip>
+                        {!claimed && code ? (
+                          <span className="flex gap-1.5">
+                            {!accepted && !task.claimable ? (
+                              <OpBtn label={t("接取", "Accept")} ariaLabel={t(`${a.nickname} 接取 ${task.title ?? code}`, `Accept ${task.title ?? code}`)} busy={isPending("taskAccept", a.uid, { code })} onClick={() => runOp("taskAccept", t(`${task.title ?? code} 接取`, `Accept ${task.title ?? code}`), a.uid, { code })} />
+                            ) : null}
+                            {task.claimable ? (
+                              <OpBtn label={t("领取", "Claim")} primary ariaLabel={t(`${a.nickname} 领取 ${task.title ?? code}`, `Claim ${task.title ?? code}`)} busy={isPending("taskClaim", a.uid, { code })} onClick={() => runOp("taskClaim", t(`${task.title ?? code} 领取`, `Claim ${task.title ?? code}`), a.uid, { code })} />
+                            ) : null}
+                            <OpBtn label={t("自动", "Auto")} ariaLabel={t(`${a.nickname} 自动 ${task.title ?? code}`, `Auto ${task.title ?? code}`)} busy={isPending("taskAuto", a.uid, { code })} onClick={() => runOp("taskAuto", t(`${task.title ?? code} 自动`, `Auto ${task.title ?? code}`), a.uid, { code })} />
+                          </span>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="mt-2.5 flex gap-2">
+                  <OpBtn label={t("一键接取", "Accept all")} ariaLabel={t(`${a.nickname} 一键接取`, `Accept all for ${a.nickname}`)} busy={isPending("tasksAcceptAll", a.uid)} onClick={() => runOp("tasksAcceptAll", t(`${a.nickname} 一键接取`, `Accept all for ${a.nickname}`), a.uid)} />
+                  <OpBtn label={t("一键自动", "Auto all")} ariaLabel={t(`${a.nickname} 一键自动`, `Auto all for ${a.nickname}`)} primary busy={isPending("tasksAutoAll", a.uid)} onClick={() => runOp("tasksAutoAll", t(`${a.nickname} 一键自动`, `Auto all for ${a.nickname}`), a.uid)} />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+      <Card
+        title={t("运营活动", "Campaign")}
+        sub={campaign ? t(`${num(campaign.accounts_ready)} 个账号有可领奖励`, `${num(campaign.accounts_ready)} accounts have claimable rewards`) : t("活动进度与领奖", "Campaign progress & rewards")}
+        right={
+          <div className="flex shrink-0 gap-2">
+            <OpBtn label={t("刷新活动", "Refresh")} onClick={() => void fetchExtra(["campaign", "vouchers"])} />
+            <OpBtn
+              label={t("一键领奖", "Claim all")}
+              primary
+              disabled={readyUids.length === 0}
+              busy={isPending("campaignClaim", undefined, { list: readyUids })}
+              onClick={() => runOp("campaignClaim", t("活动一键领奖", "Claim campaign rewards"), undefined, { list: readyUids, confirm: t(`为 ${readyUids.length} 个账号领取已达标的活动奖励，确认继续？`, `Claim ready campaign rewards for ${readyUids.length} accounts?`) })}
+            />
+          </div>
+        }
+      >
+        {campAccs.length === 0 ? (
+          <Empty text={t("暂无活动数据，点刷新活动拉取", "No campaign data — tap Refresh")} />
+        ) : (
+          <div className="flex flex-col gap-2 text-sm">
+            {campAccs.map((a, i) => (
+              <div key={a.uid ?? i} className="flex items-baseline gap-2">
+                <span className="min-w-0 flex-1 truncate font-semibold">{a.nickname}</span>
+                {a.error ? <span className="truncate text-xs text-[var(--dim)]">{String(a.error)}</span> : null}
+                {Array.isArray(a.ready) && a.ready.length ? <Chip tone="ok">{t("可领", "Ready")} {a.ready.length}</Chip> : <Chip tone="dim">{t("无可领", "None ready")}</Chip>}
+              </div>
+            ))}
+          </div>
+        )}
+        {voucherAccs.some((a) => Array.isArray(a.vouchers) && a.vouchers.length) ? (
+          <div className="mt-3 border-t border-[var(--divider)] pt-3">
+            <div className="mb-1.5 text-[13px] font-semibold text-[var(--dim)]">{t("我的券码", "My vouchers")}</div>
+            <div className="flex flex-col gap-1.5 text-sm">
+              {voucherAccs.flatMap((a) =>
+                (Array.isArray(a.vouchers) ? a.vouchers : []).map((v: Any, j: number) => (
+                  <div key={`${a.uid}-${j}`} className="flex items-baseline gap-2">
+                    <span className="min-w-0 flex-1 truncate">{a.nickname} · {v.name ?? v.title ?? v.code ?? t("券", "Voucher")}</span>
+                    <span className="num shrink-0 text-xs text-[var(--dim)]">{v.expires_at ? fmtDay(v.expires_at) : v.code ?? ""}</span>
+                  </div>
+                )),
+              )}
+            </div>
+          </div>
+        ) : null}
+      </Card>
+    </>
   );
 }
 
-function ModelsSection({ models, errNote }: { models: Any; errNote: ReactNode }) {
+function ModelsSection({ S, accounts, runOp, isPending, errNote, fetchExtra }: { S: Any; accounts: Any[]; runOp: RunOp; isPending: IsPending; errNote: ReactNode; fetchExtra: (names: string[]) => Promise<void> }) {
+  const models = S.models;
   const list: Any[] = Array.isArray(models?.models) ? models.models : [];
   const [q, setQ] = useState("");
+  const [testUid, setTestUid] = useState("");
+  const [testResult, setTestResult] = useState<Record<string, string>>({});
   const shown = list.filter((m) => !q || `${m.id} ${m.name}`.toLowerCase().includes(q.toLowerCase()));
+  const uid = testUid || accounts[0]?.uid || "";
+  const efforts = ["max", "xhigh", "high", "medium", "low", "minimal", "off"];
   return (
-    <Card title={t("模型与档位", "Models & Tiers")} sub={t(`共 ${list.length} 个模型`, `${list.length} models`)}>
+    <Card
+      title={t("模型与档位", "Models & Tiers")}
+      sub={t(`共 ${list.length} 个模型${models?.cached ? " · 目录缓存" : ""}`, `${list.length} models${models?.cached ? " · cached catalog" : ""}`)}
+      right={<OpBtn label={t("刷新目录", "Refresh catalog")} onClick={() => void fetchExtra(["modelsFresh"]).then(() => fetchExtra(["models"]))} />}
+    >
       {errNote}
-      <input
-        aria-label={t("搜索模型", "Search models")}
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        placeholder={t("搜索模型", "Search models")}
-        className="cell mb-3 w-full rounded-full px-4 py-2.5 text-sm outline-none placeholder:text-[var(--dim)]"
-      />
+      <div className="mb-3 flex flex-col gap-2">
+        <input
+          aria-label={t("搜索模型", "Search models")}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder={t("搜索模型", "Search models")}
+          className="cell w-full rounded-full px-4 py-2.5 text-sm outline-none placeholder:text-[var(--dim)]"
+        />
+        <label className="flex items-center gap-2 text-sm">
+          <span className="shrink-0 text-[var(--dim)]">{t("测试账号", "Test account")}</span>
+          <select
+            aria-label={t("测试账号", "Test account")}
+            value={uid}
+            onChange={(e) => setTestUid(e.target.value)}
+            className="cell min-w-0 flex-1 rounded-full px-3 py-2 text-sm outline-none"
+          >
+            {accounts.map((a) => (
+              <option key={a.uid} value={a.uid}>{a.remark || a.nickname || a.uid}{a.realm === "global" ? t("（国际）", " (Global)") : t("（国内）", " (CN)")}{a.disabled ? t("·停用", "·disabled") : ""}</option>
+            ))}
+          </select>
+        </label>
+      </div>
       {shown.length === 0 ? (
         <Empty text={t("没有匹配的模型", "No matching models")} />
       ) : (
@@ -1493,10 +1869,50 @@ function ModelsSection({ models, errNote }: { models: Any; errNote: ReactNode })
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {num(m.context_length) > 0 ? <Chip tone="dim">{t("上下文", "Context")} {fmtK(m.context_length)}</Chip> : null}
                 {num(m.max_output_tokens) > 0 ? <Chip tone="dim">{t("输出", "Output")} {fmtK(m.max_output_tokens)}</Chip> : null}
-                {m.default_effort ? <Chip tone="dim">{t("档位", "Tier")} {String(m.default_effort)}</Chip> : null}
                 {m.supports_images ? <Chip tone="dim">{t("识图", "Vision")}</Chip> : null}
                 {m.supports_tool_call ? <Chip tone="dim">{t("工具调用", "Tool calls")}</Chip> : null}
                 {m.tier ? <Chip tone="dim">{String(m.tier)}</Chip> : null}
+              </div>
+              {testResult[m.id] ? <p className="mt-1.5 text-[13px] font-semibold">{testResult[m.id]}</p> : null}
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-1.5 text-[13px] text-[var(--dim)]">
+                  {t("网关档位", "Gateway tier")}
+                  <select
+                    aria-label={t(`${m.id} 网关档位`, `Gateway tier ${m.id}`)}
+                    value={m.gateway_effort ?? m.default_effort ?? "high"}
+                    onChange={(e) => runOp("modelEffort", t(`${m.id} 档位 ${e.target.value}`, `Tier ${m.id} ${e.target.value}`), undefined, { value: String(m.id), value2: e.target.value })}
+                    className="rounded-full bg-[var(--surface)] px-2.5 py-1.5 text-[13px] text-[var(--text)] outline-none"
+                  >
+                    {efforts.map((ef) => <option key={ef} value={ef}>{ef}</option>)}
+                  </select>
+                </label>
+                <OpBtn
+                  label={m.hidden ? t("恢复可见", "Unhide") : t("隐藏", "Hide")}
+                  ariaLabel={t(`${m.id} ${m.hidden ? "恢复可见" : "隐藏"}`, `${m.hidden ? "Unhide" : "Hide"} ${m.id}`)}
+                  busy={isPending("modelHidden", undefined, { value: String(m.id), flag: !m.hidden })}
+                  onClick={() => runOp("modelHidden", t(`${m.id} ${m.hidden ? "恢复可见" : "隐藏"}`, `${m.hidden ? "Unhide" : "Hide"} ${m.id}`), undefined, { value: String(m.id), flag: !m.hidden })}
+                />
+                <OpBtn
+                  label={t("测试", "Test")}
+                  primary
+                  disabled={!uid}
+                  ariaLabel={t(`测试模型 ${m.id}`, `Test model ${m.id}`)}
+                  busy={isPending("modelTest", uid, { value: String(m.id) })}
+                  onClick={() =>
+                    runOp("modelTest", t(`测试 ${m.id}`, `Test ${m.id}`), uid, {
+                      value: String(m.id),
+                      onData: (data) => {
+                        const d = (data ?? {}) as Any;
+                        const head = d.ok ? "✓ " : d.limited ? t("⏳ 额度满 ", "⏳ Quota full ") : "✗ ";
+                        const bits = [`${(num(d.elapsed_ms) / 1000).toFixed(1)}s`];
+                        if (d.reset_at) bits.push(t(`重置 ${fmtDate(d.reset_at)}`, `resets ${fmtDate(d.reset_at)}`));
+                        if (!d.ok && d.detail) bits.push(String(d.detail).slice(0, 80));
+                        if (d.realm_mismatch) bits.push(t(`账号在${d.account_realm === "global" ? "国际站" : "国内站"}`, `account realm ${d.account_realm}`));
+                        setTestResult((prev) => ({ ...prev, [m.id]: head + bits.join(" · ") }));
+                      },
+                    })
+                  }
+                />
               </div>
             </div>
           ))}
@@ -1506,41 +1922,129 @@ function ModelsSection({ models, errNote }: { models: Any; errNote: ReactNode })
   );
 }
 
-function ModelRulesSection({ data, accounts, errNote }: { data: Any; accounts: Any[]; errNote: ReactNode }) {
+function ModelRulesSection({ data, accounts, runOp, isPending, errNote }: { data: Any; accounts: Any[]; runOp: RunOp; isPending: IsPending; errNote: ReactNode }) {
   const rules: Any[] = Array.isArray(data?.rules) ? data.rules : [];
   const assignments: Any = data?.assignments ?? {};
   const nick = (uid: string) => accounts.find((a) => a.uid === uid)?.nickname ?? uid.slice(0, 8);
+  const [form, setForm] = useState<{ id: string; name: string; mode: string; models: string; minCredits: string; note: string } | null>(null);
+  const saveForm = () => {
+    if (!form) return;
+    runOp("modelRuleSave", form.id ? t(`保存规则 ${form.name}`, `Save rule ${form.name}`) : t(`新建规则 ${form.name}`, `Create rule ${form.name}`), undefined, {
+      code: form.id,
+      value: form.name.trim(),
+      value2: form.mode,
+      list: form.models.split(/[\n,，\s]+/).map((x) => x.trim()).filter(Boolean),
+      num: Number(form.minCredits) || 0,
+      text: form.note,
+    });
+    setForm(null);
+  };
   return (
-    <Card title={t("模型规则", "Model Rules")} sub={t("按账号绑定的模型路由规则", "Per-account model routing rules")}>
+    <Card
+      title={t("模型规则", "Model Rules")}
+      sub={t("黑/白名单挂到账号即刻影响选号", "Deny/allow lists applied per account")}
+      right={<OpBtn label={t("新建规则", "New rule")} primary onClick={() => setForm({ id: "", name: "", mode: "deny", models: "", minCredits: "", note: "" })} />}
+    >
       {errNote}
+      {form ? (
+        <div className="cell mb-3 flex flex-col gap-2 rounded-2xl p-3.5">
+          <input aria-label={t("规则名称", "Rule name")} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder={t("规则名称", "Rule name")} className="rounded-2xl bg-[var(--surface)] px-3.5 py-2.5 text-sm outline-none placeholder:text-[var(--dim)]" />
+          <div className="flex gap-2">
+            <select aria-label={t("规则模式", "Rule mode")} value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value })} className="rounded-full bg-[var(--surface)] px-3 py-2 text-sm outline-none">
+              <option value="deny">{t("黑名单（禁用这些模型）", "Deny list")}</option>
+              <option value="allow">{t("白名单（只用这些模型）", "Allow list")}</option>
+            </select>
+            <input aria-label={t("积分线", "Min credits")} value={form.minCredits} onChange={(e) => setForm({ ...form, minCredits: e.target.value.replace(/[^\d]/g, "") })} placeholder={t("积分线（黑名单可选）", "Min credits (deny only)")} inputMode="numeric" className="num min-w-0 flex-1 rounded-full bg-[var(--surface)] px-3.5 py-2 text-sm outline-none placeholder:text-[var(--dim)]" />
+          </div>
+          <textarea aria-label={t("模型列表", "Model list")} value={form.models} onChange={(e) => setForm({ ...form, models: e.target.value })} placeholder={t("模型名，一行一个，可带 cn:/global: 前缀", "Model names, one per line, cn:/global: prefix ok")} rows={4} className="rounded-2xl bg-[var(--surface)] px-3.5 py-2.5 text-sm outline-none placeholder:text-[var(--dim)]" />
+          <input aria-label={t("备注", "Note")} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder={t("备注（可选）", "Note (optional)")} className="rounded-full bg-[var(--surface)] px-3.5 py-2 text-sm outline-none placeholder:text-[var(--dim)]" />
+          <div className="flex gap-2">
+            <OpBtn label={t("保存规则", "Save rule")} primary disabled={!form.name.trim() || !form.models.trim()} onClick={saveForm} />
+            <OpBtn label={t("取消", "Cancel")} onClick={() => setForm(null)} />
+          </div>
+        </div>
+      ) : null}
       {rules.length === 0 ? (
-        <Empty text={t("还没有模型规则，在原面板里创建后这里会显示", "No model rules yet — create them in the original panel and they will show here")} />
+        <Empty text={t("还没有模型规则，点「新建规则」创建", "No model rules yet — tap New rule")} />
       ) : (
         <div className="flex flex-col gap-2">
           {rules.map((r, i) => (
             <div key={r.id ?? i} className="cell rounded-2xl p-3.5">
-              <div className="font-semibold">{r.name ?? r.id ?? t(`规则 ${i + 1}`, `Rule ${i + 1}`)}</div>
-              <pre className="mt-1 overflow-x-auto text-xs whitespace-pre-wrap text-[var(--dim)]">{JSON.stringify(r, null, 1).slice(0, 600)}</pre>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="min-w-0 flex-1 truncate font-semibold">{r.name ?? r.id}</span>
+                <Chip tone={r.mode === "allow" ? "ok" : "bad"}>{r.mode === "allow" ? t("白名单", "Allow") : t("黑名单", "Deny")}</Chip>
+                <Chip tone="dim">{t(`${num(r.accounts)} 个账号`, `${num(r.accounts)} accounts`)}</Chip>
+                {num(r.min_credits) > 0 ? <Chip tone="warn">{t(`积分线 ${fmt(r.min_credits)}`, `below ${fmt(r.min_credits)} cr`)}</Chip> : null}
+              </div>
+              <div className="num mt-1 text-xs break-all text-[var(--dim)]">{Array.isArray(r.models) ? r.models.join(", ") : ""}</div>
+              {r.note ? <p className="mt-1 text-[13px] text-[var(--dim)]">{r.note}</p> : null}
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                <OpBtn label={t("应用到全部账号", "Apply to all")} primary busy={isPending("modelRuleApply", undefined, { code: String(r.id), flag: true })} onClick={() => runOp("modelRuleApply", t(`规则 ${r.name} 应用到全部`, `Apply rule ${r.name} to all`), undefined, { code: String(r.id), list: accounts.map((a) => String(a.uid)), flag: true })} />
+                <OpBtn label={t("从全部账号摘掉", "Remove from all")} busy={isPending("modelRuleApply", undefined, { code: String(r.id), flag: false })} onClick={() => runOp("modelRuleApply", t(`规则 ${r.name} 摘掉`, `Unapply rule ${r.name}`), undefined, { code: String(r.id), list: accounts.map((a) => String(a.uid)), flag: false })} />
+                <OpBtn label={t("编辑", "Edit")} onClick={() => setForm({ id: String(r.id), name: r.name ?? "", mode: r.mode ?? "deny", models: (Array.isArray(r.models) ? r.models : []).join("\n"), minCredits: r.min_credits ? String(r.min_credits) : "", note: r.note ?? "" })} />
+                <OpBtn label={t("删除", "Delete")} danger busy={isPending("modelRuleDelete", undefined, { code: String(r.id) })} onClick={() => runOp("modelRuleDelete", t(`删除规则 ${r.name}`, `Delete rule ${r.name}`), undefined, { code: String(r.id), confirm: t(`删除规则「${r.name}」并从所有账号摘掉引用，确认？`, `Delete rule "${r.name}" and unapply it everywhere?`) })} />
+              </div>
             </div>
           ))}
         </div>
       )}
-      {Object.keys(assignments).length ? (
+      {accounts.length && rules.length ? (
         <div className="mt-3">
-          <div className="mb-1.5 text-[13px] font-semibold text-[var(--dim)]">{t("账号绑定", "Account bindings")}</div>
-          <KV rows={Object.entries(assignments).map(([uid, v]) => [nick(uid), Array.isArray(v) ? v.join(", ") : String(v)] as [string, ReactNode])} />
+          <div className="mb-1.5 text-[13px] font-semibold text-[var(--dim)]">{t("账号绑定（点规则名切换）", "Account bindings (tap a rule to toggle)")}</div>
+          <div className="flex flex-col gap-2">
+            {accounts.map((a) => {
+              const mine: string[] = Array.isArray(assignments[a.uid]) ? assignments[a.uid] : [];
+              return (
+                <div key={a.uid} className="flex flex-wrap items-center gap-1.5 text-sm">
+                  <span className="w-24 shrink-0 truncate font-semibold">{a.remark || a.nickname || nick(a.uid)}</span>
+                  {rules.map((r) => {
+                    const on = mine.includes(r.id);
+                    const next = on ? mine.filter((x) => x !== r.id) : [...mine, String(r.id)];
+                    return (
+                      <button
+                        key={r.id}
+                        type="button"
+                        aria-label={t(`${a.nickname} ${on ? "摘掉" : "挂上"}规则 ${r.name}`, `${on ? "Unapply" : "Apply"} rule ${r.name} for ${a.nickname}`)}
+                        aria-pressed={on}
+                        onClick={() => runOp("accountModelRules", t(`${a.nickname} 规则绑定`, `Rule bindings ${a.nickname}`), a.uid, { list: next })}
+                        className="rounded-full px-3 py-1 text-[13px] font-medium transition active:scale-95"
+                        style={on ? { background: "var(--accent-soft)", color: "var(--accent)" } : { background: "var(--fill)", color: "var(--dim)" }}
+                      >
+                        {on ? "✓ " : ""}{r.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
         </div>
       ) : null}
     </Card>
   );
 }
 
-function ModelLimitsSection({ data, errNote }: { data: Any; errNote: ReactNode }) {
+function ModelLimitsSection({ data, runOp, isPending, errNote, fetchExtra }: { data: Any; runOp: RunOp; isPending: IsPending; errNote: ReactNode; fetchExtra: (names: string[]) => Promise<void> }) {
   const view = data?.view ?? {};
   const rows: Any[] = Array.isArray(view.rows) ? view.rows : [];
   const totals = view.totals ?? {};
+  const presets: Any[] = Array.isArray(view.presets) ? view.presets : [];
+  const observe = !!view.policy?.only_observe;
+  const downloadExport = (payload: unknown) => {
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "model-limits.json";
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+  };
   return (
-    <Card title={t("限流映射", "Rate Limits")} sub={t(`策略 ${view.policy?.preset ?? "—"} · 共 ${num(totals.models)} 个模型`, `Policy ${view.policy?.preset ?? "—"} · ${num(totals.models)} models`)}>
+    <Card
+      title={t("限流映射", "Rate Limits")}
+      sub={t(`策略 ${view.policy?.preset ?? "—"} · 共 ${num(totals.models)} 个模型${observe ? " · 仅观察" : ""}`, `Policy ${view.policy?.preset ?? "—"} · ${num(totals.models)} models${observe ? " · observe only" : ""}`)}
+      right={<OpBtn label={t("重算", "Recalculate")} onClick={() => void fetchExtra(["modelLimitsFresh"]).then(() => fetchExtra(["modelLimits"]))} />}
+    >
       {errNote}
       {!data ? (
         <Empty text={t("暂无限流数据", "No rate-limit data yet")} />
@@ -1559,14 +2063,39 @@ function ModelLimitsSection({ data, errNote }: { data: Any; errNote: ReactNode }
               </div>
             ))}
           </div>
+          {presets.length ? (
+            <div className="mb-3 flex flex-wrap gap-2">
+              {presets.map((pr) => (
+                <OpBtn
+                  key={pr.id}
+                  label={String(pr.name ?? pr.id)}
+                  primary={view.policy?.preset === pr.id}
+                  ariaLabel={t(`套用预设 ${pr.name}`, `Apply preset ${pr.name}`)}
+                  busy={isPending("modelLimitsPreset", undefined, { code: String(pr.id) })}
+                  onClick={() => runOp("modelLimitsPreset", t(`套用预设 ${pr.name}`, `Apply preset ${pr.name}`), undefined, { code: String(pr.id), confirm: pr.note ? String(pr.note) : undefined })}
+                />
+              ))}
+            </div>
+          ) : null}
+          <div className="mb-3 flex flex-wrap gap-2">
+            <OpBtn
+              label={observe ? t("关闭仅观察（开始拦截）", "Stop observe-only") : t("仅观察模式", "Observe only")}
+              busy={isPending("modelLimitsObserve", undefined, { flag: !observe })}
+              onClick={() => runOp("modelLimitsObserve", observe ? t("关闭仅观察", "Stop observe-only") : t("开启仅观察", "Enable observe-only"), undefined, { flag: !observe })}
+            />
+            <OpBtn label={t("导出策略", "Export policy")} busy={isPending("modelLimitsExport")} onClick={() => runOp("modelLimitsExport", t("导出限流策略", "Export rate-limit policy"), undefined, { value: "json", onData: downloadExport })} />
+            <OpBtn label={t("重置策略", "Reset policy")} danger busy={isPending("modelLimitsReset")} onClick={() => runOp("modelLimitsReset", t("重置限流策略", "Reset rate-limit policy"), undefined, { confirm: t("重置为默认限流策略，现有自定义额度会被清掉，确认？", "Reset to the default rate-limit policy and drop custom quotas?") })} />
+          </div>
           <div className="flex flex-col gap-2">
             {rows.map((r, i) => {
-              const used = num(r.usage?.tokens);
+              const used = num(r.pool?.used_tokens) || num(r.usage?.tokens);
               const quota = num(r.pool?.quota_tokens) || num(r.quota?.token_per_pool);
               return (
                 <div key={r.full_name ?? i} className="cell rounded-2xl p-3">
-                  <div className="flex items-baseline gap-2 text-sm">
+                  <div className="flex flex-wrap items-baseline gap-2 text-sm">
                     <span className="min-w-0 flex-1 truncate font-semibold">{r.full_name ?? r.model}</span>
+                    {r.limit_state && r.limit_state !== "ok" ? <Chip tone="warn">{String(r.limit_state)}</Chip> : null}
+                    {r.degrading ? <Chip tone="warn">{t("降级中", "Degrading")}</Chip> : null}
                     {r.rate ? <Chip tone="dim">{t("倍率", "Rate")} {String(r.rate)}</Chip> : null}
                     <span className="num text-xs text-[var(--dim)]">{fmt(r.usage?.requests)} {t("请求", "req")} · {fmt1(r.usage?.credits)} {t("分", "cr")}</span>
                   </div>
@@ -1586,13 +2115,14 @@ function ModelLimitsSection({ data, errNote }: { data: Any; errNote: ReactNode }
   );
 }
 
-function QuotascanSection({ data, runOp, opPending, errNote }: { data: Any; runOp: RunOp; opPending: boolean; errNote: ReactNode }) {
+function QuotascanSection({ data, accounts, runOp, isPending, errNote }: { data: Any; accounts: Any[]; runOp: RunOp; isPending: IsPending; errNote: ReactNode }) {
   const rows: Any[] = Array.isArray(data?.rows) ? data.rows : [];
+  const nick = (uid: string) => accounts.find((a) => a.uid === uid)?.nickname ?? uid.slice(0, 8);
   return (
     <Card
       title={t("额度扫描", "Quota Scan")}
       sub={t("定期扫描各账号额度余量", "Periodically scans each account's remaining quota")}
-      right={<OpBtn label={data?.running ? t("扫描中…", "Scanning…") : t("立即扫描", "Scan now")} primary disabled={opPending || !!data?.running} onClick={() => runOp("quotascanRun", t("额度扫描", "Quota scan"))} />}
+      right={<OpBtn label={data?.running ? t("扫描中…", "Scanning…") : t("立即扫描", "Scan now")} primary disabled={!!data?.running} busy={isPending("quotascanRun")} onClick={() => runOp("quotascanRun", t("额度扫描", "Quota scan"))} />}
     >
       {errNote}
       {!data ? (
@@ -1601,7 +2131,7 @@ function QuotascanSection({ data, runOp, opPending, errNote }: { data: Any; runO
         <>
           <KV
             rows={[
-              [t("状态", "Status"), <span key="s" className="font-semibold" style={{ color: data.enabled ? "var(--ok)" : "var(--dim)" }}>{data.enabled ? t("已启用", "Enabled") : t("未启用", "Disabled")}</span>],
+              [t("状态", "Status"), <span key="s" className="font-semibold" style={{ color: data.enabled ? "var(--ok)" : "var(--dim)" }}>{data.enabled ? t("已启用", "Enabled") : t("未启用", "Disabled")}{data.running ? t(" · 扫描中", " · running") : ""}</span>],
               [t("扫描间隔", "Interval"), t(`${num(data.interval)} 分钟`, `${num(data.interval)} min`)],
               [t("每批账号", "Accounts per batch"), fmt(data.batch)],
               [t("上次运行", "Last run"), fmtDate(data.last_run)],
@@ -1612,7 +2142,15 @@ function QuotascanSection({ data, runOp, opPending, errNote }: { data: Any; runO
             <div className="mt-2 flex flex-col gap-2">
               {rows.map((r, i) => (
                 <div key={i} className="cell rounded-2xl p-3 text-sm">
-                  <pre className="overflow-x-auto text-xs whitespace-pre-wrap">{JSON.stringify(r, null, 1).slice(0, 500)}</pre>
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span className="min-w-0 flex-1 truncate font-semibold">{nick(String(r.uid ?? ""))} · {r.model}</span>
+                    {r.last_result ? <Chip tone={String(r.last_result).includes("ok") || String(r.last_result).includes("avail") ? "ok" : "warn"}>{String(r.last_result)}</Chip> : null}
+                  </div>
+                  <div className="num mt-1 text-xs text-[var(--dim)]">
+                    {t("上次尝试", "Last try")} {fmtDate(r.last_try)} · {t("上次成功", "Last OK")} {fmtDate(r.last_ok)} · {t("下次到期", "Next due")} {fmtDate(r.next_due)}
+                    {num(r.fails) > 0 ? ` · ${t("连败", "fails")} ${num(r.fails)}` : ""}
+                    {r.last_reset_at ? ` · ${t("重置", "reset")} ${fmtDate(r.last_reset_at)}` : ""}
+                  </div>
                 </div>
               ))}
             </div>
@@ -1625,31 +2163,126 @@ function QuotascanSection({ data, runOp, opPending, errNote }: { data: Any; runO
   );
 }
 
-function ProxiesSection({ data, runOp, opPending, errNote }: { data: Any; runOp: RunOp; opPending: boolean; errNote: ReactNode }) {
+function ProxiesSection({ data, accounts, runOp, isPending, errNote }: { data: Any; accounts: Any[]; runOp: RunOp; isPending: IsPending; errNote: ReactNode }) {
   const list: Any[] = Array.isArray(data?.proxies) ? data.proxies : [];
   const health = data?.health ?? {};
+  const bindings: Any = data?.bindings ?? {};
+  const realms: Any = data?.realms ?? {};
+  const [importText, setImportText] = useState("");
+  const [showImport, setShowImport] = useState(false);
+  const [hUrl, setHUrl] = useState<string | null>(null);
+  const [hInterval, setHInterval] = useState("");
+  const [hTimeout, setHTimeout] = useState("");
+  const statusMeta = (p: Any): { label: string; color: string } => {
+    if (p.enabled === false || p.status === "disabled") return { label: t("已停用", "Disabled"), color: "var(--dim)" };
+    if (p.checking) return { label: t("检测中", "Checking"), color: "var(--accent)" };
+    if (p.status === "healthy" || p.status === "ok" || p.healthy === true) return { label: t("正常", "Healthy"), color: "var(--ok)" };
+    if (p.status === "pending" || !p.status) return { label: t("待检测", "Pending"), color: "var(--warn)" };
+    return { label: t("异常", "Unhealthy"), color: "var(--bad)" };
+  };
+  const bindSelect = (current: Any, onPick: (mode: string, proxyId: string) => void, aria: string) => (
+    <select
+      aria-label={aria}
+      value={current?.mode === "fixed" && current?.proxy_id ? `fixed:${current.proxy_id}` : current?.mode ?? "direct"}
+      onChange={(e) => {
+        const v = e.target.value;
+        if (v.startsWith("fixed:")) onPick("fixed", v.slice(6));
+        else onPick(v, "");
+      }}
+      className="cell min-w-0 flex-1 rounded-full px-3 py-2 text-sm outline-none"
+    >
+      <option value="direct">{t("直连", "Direct")}</option>
+      <option value="auto">{t("自动挑选", "Auto")}</option>
+      {list.map((p) => (
+        <option key={p.id} value={`fixed:${p.id}`}>{p.name ?? p.id}</option>
+      ))}
+    </select>
+  );
   return (
     <Card
       title={t("代理池", "Proxies")}
       sub={t(`共 ${list.length} 个代理`, `${list.length} proxies`)}
-      right={<OpBtn label={t("检测全部", "Check all")} disabled={opPending} onClick={() => runOp("proxiesCheck", t("代理检测", "Proxy check"))} />}
+      right={
+        <div className="flex shrink-0 gap-2">
+          <OpBtn label={t("检测全部", "Check all")} busy={isPending("proxiesCheck")} onClick={() => runOp("proxiesCheck", t("代理检测", "Proxy check"))} />
+          <OpBtn label={t("添加 WARP", "Add WARP")} busy={isPending("proxyWarp")} onClick={() => runOp("proxyWarp", t("添加 WARP 代理", "Add WARP proxy"))} />
+          <OpBtn label={t("导入", "Import")} primary onClick={() => setShowImport((v) => !v)} />
+        </div>
+      }
     >
       {errNote}
+      {showImport ? (
+        <div className="cell mb-3 flex flex-col gap-2 rounded-2xl p-3.5">
+          <textarea
+            aria-label={t("导入代理", "Import proxies")}
+            value={importText}
+            onChange={(e) => setImportText(e.target.value)}
+            placeholder={t("每行一个代理，如 socks5://user:pass@host:port 或 http://host:port", "One proxy per line, e.g. socks5://user:pass@host:port")}
+            rows={4}
+            className="rounded-2xl bg-[var(--surface)] px-3.5 py-2.5 text-sm outline-none placeholder:text-[var(--dim)]"
+          />
+          <div className="flex gap-2">
+            <OpBtn label={t("导入代理", "Import proxies")} primary disabled={!importText.trim()} busy={isPending("proxyImport", undefined, { text: importText })} onClick={() => runOp("proxyImport", t("导入代理", "Import proxies"), undefined, { text: importText })} />
+            <OpBtn label={t("取消", "Cancel")} onClick={() => setShowImport(false)} />
+          </div>
+        </div>
+      ) : null}
       {list.length === 0 ? (
         <Empty text={t("代理池为空，账号直连上游", "No proxies — accounts connect directly")} />
       ) : (
         <div className="flex flex-col gap-2">
-          {list.map((p, i) => (
-            <div key={p.id ?? i} className="cell rounded-2xl p-3.5 text-sm">
-              <div className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 truncate font-semibold">{p.name ?? p.id ?? t(`代理 ${i + 1}`, `Proxy ${i + 1}`)}</span>
-                <span className="shrink-0 text-[13px] font-semibold" style={{ color: p.healthy === false ? "var(--bad)" : "var(--ok)" }}>● {p.healthy === false ? t("异常", "Unhealthy") : t("正常", "Healthy")}</span>
+          {list.map((p, i) => {
+            const meta = statusMeta(p);
+            return (
+              <div key={p.id ?? i} className="cell rounded-2xl p-3.5 text-sm">
+                <div className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate font-semibold">{p.name ?? p.id ?? t(`代理 ${i + 1}`, `Proxy ${i + 1}`)}</span>
+                  {p.region_label ? <Chip tone="dim">{String(p.region_label)}</Chip> : null}
+                  {num(p.latency_ms) > 0 ? <span className="num text-xs text-[var(--dim)]">{fmt(p.latency_ms)}ms</span> : null}
+                  <span className="shrink-0 text-[13px] font-semibold" style={{ color: meta.color }}>● {meta.label}</span>
+                </div>
+                <div className="num mt-0.5 truncate text-xs text-[var(--dim)]">{p.url ?? p.address ?? ""}{num(p.bound_count) > 0 ? ` · ${t(`绑定 ${num(p.bound_count)} 个账号`, `${num(p.bound_count)} accounts bound`)}` : ""}</div>
+                {p.last_error ? <div className="mt-0.5 truncate text-xs text-[var(--bad)]">{String(p.last_error)}</div> : null}
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <OpBtn label={t("检测", "Check")} ariaLabel={t(`检测代理 ${p.name ?? p.id}`, `Check proxy ${p.name ?? p.id}`)} busy={isPending("proxyCheckOne", undefined, { code: String(p.id) })} onClick={() => runOp("proxyCheckOne", t(`检测代理 ${p.name ?? p.id}`, `Check proxy ${p.name ?? p.id}`), undefined, { code: String(p.id) })} />
+                  <OpBtn
+                    label={p.enabled === false ? t("启用", "Enable") : t("停用", "Disable")}
+                    ariaLabel={t(`${p.enabled === false ? "启用" : "停用"}代理 ${p.name ?? p.id}`, `${p.enabled === false ? "Enable" : "Disable"} proxy ${p.name ?? p.id}`)}
+                    busy={isPending("proxyToggle", undefined, { code: String(p.id), value: String(p.name ?? ""), flag: p.enabled === false })}
+                    onClick={() => runOp("proxyToggle", t(`${p.enabled === false ? "启用" : "停用"}代理 ${p.name ?? p.id}`, `${p.enabled === false ? "Enable" : "Disable"} proxy ${p.name ?? p.id}`), undefined, { code: String(p.id), value: String(p.name ?? ""), flag: p.enabled === false })}
+                  />
+                  <OpBtn label={t("删除", "Delete")} danger ariaLabel={t(`删除代理 ${p.name ?? p.id}`, `Delete proxy ${p.name ?? p.id}`)} busy={isPending("proxyDelete", undefined, { code: String(p.id) })} onClick={() => runOp("proxyDelete", t(`删除代理 ${p.name ?? p.id}`, `Delete proxy ${p.name ?? p.id}`), undefined, { code: String(p.id), confirm: t(`删除代理「${p.name ?? p.id}」，确认？`, `Delete proxy "${p.name ?? p.id}"?`) })} />
+                </div>
               </div>
-              <div className="num mt-0.5 truncate text-xs text-[var(--dim)]">{p.url ?? p.address ?? ""}</div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
+      {accounts.length ? (
+        <div className="mt-3">
+          <div className="mb-1.5 text-[13px] font-semibold text-[var(--dim)]">{t("账号出口绑定", "Account exit binding")}</div>
+          <div className="flex flex-col gap-2">
+            {accounts.map((a) => (
+              <label key={a.uid} className="flex items-center gap-2 text-sm">
+                <span className="w-24 shrink-0 truncate font-semibold">{a.remark || a.nickname || a.uid}</span>
+                {bindSelect(bindings[a.uid], (mode, proxyId) =>
+                  runOp("accountProxy", t(`${a.nickname} 出口绑定`, `Exit binding ${a.nickname}`), a.uid, { code: proxyId, value: mode }),
+                  t(`${a.nickname} 出口绑定`, `Exit binding ${a.nickname}`),
+                )}
+              </label>
+            ))}
+            {(["cn", "global"] as const).map((realm) => (
+              <label key={realm} className="flex items-center gap-2 text-sm">
+                <span className="w-24 shrink-0 truncate font-semibold">{realm === "cn" ? t("国内默认", "CN default") : t("国际默认", "Global default")}</span>
+                {bindSelect(realms[realm], (mode, proxyId) =>
+                  runOp("realmProxy", t(`${realm === "cn" ? "国内" : "国际"}默认出口`, `${realm} default exit`), undefined, { code: realm, value: mode, value2: proxyId }),
+                  t(`${realm} 默认出口`, `${realm} default exit`),
+                )}
+              </label>
+            ))}
+          </div>
+        </div>
+      ) : null}
       <div className="mt-3">
         <div className="mb-1 text-[13px] font-semibold text-[var(--dim)]">{t("健康检查", "Health check")}</div>
         <KV
@@ -1659,54 +2292,166 @@ function ProxiesSection({ data, runOp, opPending, errNote }: { data: Any; runOp:
             [t("失败 / 恢复阈值", "Fail / recover thresholds"), `${num(health.failure_threshold)} / ${num(health.success_threshold)}`],
           ]}
         />
+        <div className="mt-2 flex flex-col gap-2">
+          <input aria-label={t("健康检查地址", "Health check URL")} value={hUrl ?? health.url ?? ""} onChange={(e) => setHUrl(e.target.value)} placeholder={t("检查地址", "Check URL")} className="cell num w-full rounded-full px-3.5 py-2 text-sm outline-none placeholder:text-[var(--dim)]" />
+          <div className="flex gap-2">
+            <input aria-label={t("检查间隔秒", "Interval seconds")} value={hInterval} onChange={(e) => setHInterval(e.target.value.replace(/[^\d]/g, ""))} placeholder={t(`间隔秒（现 ${num(health.interval_seconds)}）`, `Interval s (now ${num(health.interval_seconds)})`)} inputMode="numeric" className="cell num min-w-0 flex-1 rounded-full px-3.5 py-2 text-sm outline-none placeholder:text-[var(--dim)]" />
+            <input aria-label={t("检查超时秒", "Timeout seconds")} value={hTimeout} onChange={(e) => setHTimeout(e.target.value.replace(/[^\d]/g, ""))} placeholder={t(`超时秒（现 ${num(health.timeout_seconds)}）`, `Timeout s (now ${num(health.timeout_seconds)})`)} inputMode="numeric" className="cell num min-w-0 flex-1 rounded-full px-3.5 py-2 text-sm outline-none placeholder:text-[var(--dim)]" />
+            <OpBtn
+              label={t("保存检查设置", "Save health settings")}
+              primary
+              onClick={() =>
+                runOp("proxyHealth", t("保存健康检查设置", "Save health settings"), undefined, {
+                  value: hUrl ?? health.url ?? "",
+                  num: Number(hInterval) || num(health.interval_seconds) || 60,
+                  num2: Number(hTimeout) || num(health.timeout_seconds) || 30,
+                  num3: num(health.failure_threshold) || 3,
+                  list: [String(num(health.success_threshold) || 1)],
+                })
+              }
+            />
+          </div>
+        </div>
       </div>
     </Card>
   );
 }
 
-function LogsSection({ data, errNote }: { data: Any; errNote: ReactNode }) {
+function LogsSection({ S, runOp, isPending, errNote, fetchExtra }: { S: Any; runOp: RunOp; isPending: IsPending; errNote: ReactNode; fetchExtra: (names: string[]) => Promise<void> }) {
+  const data = S.logs;
   const entries: Any[] = Array.isArray(data?.entries) ? [...data.entries].reverse() : [];
   const [q, setQ] = useState("");
-  const shown = entries.filter((e) => !q || `${e.ch} ${e.text}`.toLowerCase().includes(q.toLowerCase())).slice(0, 120);
+  const [ch, setCh] = useState("");
+  const channels = [...new Set(entries.map((e) => String(e.ch ?? "")).filter(Boolean))];
+  const shown = entries
+    .filter((e) => (!ch || e.ch === ch) && (!q || `${e.ch} ${e.text}`.toLowerCase().includes(q.toLowerCase())))
+    .slice(0, 120);
+  const errRows: Any[] = Array.isArray(S.errorSummary?.rows) ? S.errorSummary.rows : Array.isArray(S.errorSummary?.errors) ? S.errorSummary.errors : [];
+  const metrics = S.requestMetrics;
+  const exportLogs = () => {
+    const text = entries.map((e) => `${e.ts ?? ""} [${e.ch ?? ""}] ${e.text ?? ""}`).join("\n");
+    const blob = new Blob([text], { type: "text/plain" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "workbuddy-logs.txt";
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+  };
   return (
-    <Card title={t("运行日志", "Logs")} sub={t(`最近 ${entries.length} 条`, `Latest ${entries.length} entries`)}>
-      {errNote}
-      <input
-        aria-label={t("搜索日志", "Search logs")}
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        placeholder={t("搜索日志", "Search logs")}
-        className="cell mb-3 w-full rounded-full px-4 py-2.5 text-sm outline-none placeholder:text-[var(--dim)]"
-      />
-      {shown.length === 0 ? (
-        <Empty text={t("没有匹配的日志", "No matching log entries")} />
-      ) : (
-        <div className="flex flex-col gap-1 font-mono text-xs leading-relaxed">
-          {shown.map((e, i) => (
-            <div key={e.seq ?? i} className="flex gap-2">
-              <span className="num shrink-0 text-[var(--dim)]">{fmtDate(e.ts)}</span>
-              <span className="shrink-0 font-semibold text-[var(--accent)]">{e.ch}</span>
-              <span className="min-w-0 break-words">{e.text}</span>
-            </div>
-          ))}
+    <>
+      <Card
+        title={t("运行日志", "Logs")}
+        sub={t(`最近 ${entries.length} 条`, `Latest ${entries.length} entries`)}
+        right={
+          <div className="flex shrink-0 gap-2">
+            <OpBtn label={t("导出日志", "Export logs")} disabled={entries.length === 0} onClick={exportLogs} />
+            <OpBtn label={t("清空请求记录", "Clear request logs")} danger busy={isPending("requestLogsClear")} onClick={() => runOp("requestLogsClear", t("清空请求记录", "Clear request logs"), undefined, { confirm: t("清空请求事件归档，确认？运行日志不受影响。", "Clear the request-event archive? Runtime logs are unaffected.") })} />
+          </div>
+        }
+      >
+        {errNote}
+        <div className="mb-3 flex gap-2">
+          <input
+            aria-label={t("搜索日志", "Search logs")}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder={t("搜索日志", "Search logs")}
+            className="cell min-w-0 flex-1 rounded-full px-4 py-2.5 text-sm outline-none placeholder:text-[var(--dim)]"
+          />
+          <select aria-label={t("日志频道", "Log channel")} value={ch} onChange={(e) => setCh(e.target.value)} className="cell shrink-0 rounded-full px-3 py-2.5 text-sm outline-none">
+            <option value="">{t("全部频道", "All channels")}</option>
+            {channels.map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
         </div>
-      )}
-    </Card>
+        {shown.length === 0 ? (
+          <Empty text={t("没有匹配的日志", "No matching log entries")} />
+        ) : (
+          <div className="flex flex-col gap-1 font-mono text-xs leading-relaxed">
+            {shown.map((e, i) => (
+              <div key={e.seq ?? i} className="flex gap-2">
+                <span className="num shrink-0 text-[var(--dim)]">{fmtDate(e.ts)}</span>
+                <span className="shrink-0 font-semibold text-[var(--accent)]">{e.ch}</span>
+                <span className="min-w-0 break-words">{e.text}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+      {errRows.length ? (
+        <Card
+          title={t("错误汇总", "Error summary")}
+          sub={t("确认后不再重复提醒同一错误", "Acknowledged errors stop nagging")}
+          right={<OpBtn label={t("全部确认", "Ack all")} onClick={() => runOp("errorAck", t("确认全部错误", "Acknowledge all errors"), undefined, { value: "ack", list: errRows.map((r) => String(r.key ?? r.id ?? "")).filter(Boolean) })} />}
+        >
+          <div className="flex flex-col gap-2 text-sm">
+            {errRows.slice(0, 15).map((r, i) => (
+              <div key={r.key ?? i} className="flex flex-wrap items-baseline gap-2">
+                <span className="min-w-0 flex-1 truncate" title={r.sample ?? ""}>{[r.account, r.kind, r.model].filter(Boolean).join(" · ") || r.key || "—"}</span>
+                {num(r.count) > 0 ? <Chip tone="bad">×{fmt(r.count)}</Chip> : null}
+                {r.acked ? <Chip tone="dim">{t("已确认", "Acked")}</Chip> : null}
+                <OpBtn
+                  label={r.acked ? t("取消确认", "Unack") : t("确认", "Ack")}
+                  ariaLabel={t(`${r.acked ? "取消确认" : "确认"}错误 ${r.key ?? i}`, `${r.acked ? "Unack" : "Ack"} error ${r.key ?? i}`)}
+                  onClick={() => runOp("errorAck", t("错误确认", "Error ack"), undefined, { value: r.acked ? "unack" : "ack", list: [String(r.key ?? r.id ?? "")] })}
+                />
+              </div>
+            ))}
+          </div>
+        </Card>
+      ) : null}
+      {metrics ? (
+        <Card title={t("请求指标", "Request metrics")} right={<OpBtn label={t("刷新指标", "Refresh metrics")} onClick={() => void fetchExtra(["requestMetrics", "errorSummary"])} />}>
+          <KV
+            rows={Object.entries(metrics)
+              .filter(([, v]) => typeof v === "number" || typeof v === "string" || typeof v === "boolean")
+              .slice(0, 12)
+              .map(([k, v]) => [k, typeof v === "number" ? fmt1(v) : String(v)] as [string, ReactNode])}
+          />
+        </Card>
+      ) : null}
+    </>
   );
 }
 
-function ServiceSection({ S, runOp, opPending }: { S: Any; runOp: RunOp; opPending: boolean }) {
+function ServiceSection({ S, runOp, isPending, fetchExtra }: { S: Any; runOp: RunOp; isPending: IsPending; fetchExtra: (names: string[]) => Promise<void> }) {
   const ov = S.overview ?? {};
   const upd = S.update ?? ov.update ?? {};
   const clients: Any[] = Array.isArray(S.agents?.clients) ? S.agents.clients : [];
   const cfg: Any = S.config?.config ?? {};
   const schedule = cfg.schedule ?? {};
+  const [probe, setProbe] = useState<string>("");
   return (
     <>
       <Card
         title={t("服务状态", "Service")}
         sub={t("版本、运行与更新", "Version, uptime & updates")}
-        right={<OpBtn label={t("检查更新", "Check updates")} disabled={opPending} onClick={() => runOp("updateCheck", t("检查更新", "Check updates"))} />}
+        right={
+          <div className="flex shrink-0 flex-wrap justify-end gap-2">
+            <OpBtn label={t("检查更新", "Check updates")} busy={isPending("updateCheck")} onClick={() => runOp("updateCheck", t("检查更新", "Check updates"))} />
+            <OpBtn
+              label={t("通道探测", "Probe channel")}
+              busy={isPending("updateProbe")}
+              onClick={() =>
+                runOp("updateProbe", t("更新通道探测", "Update channel probe"), undefined, {
+                  onData: (data) => {
+                    const d = (data ?? {}) as Any;
+                    const fmtProbe = (x: Any) => (x ? `${x.ok ? "✓" : "✗"} ${x.detail ?? x.error ?? x.category ?? ""} ${x.elapsed_ms ? `${fmt(x.elapsed_ms)}ms` : ""}` : "—");
+                    setProbe(`${t("版本元数据", "Metadata")} ${fmtProbe(d.meta)} · ${t("资产下载", "Asset")} ${fmtProbe(d.asset)}`);
+                  },
+                })
+              }
+            />
+            {upd.update_available ? (
+              <OpBtn
+                label={t("安装更新", "Install update")}
+                primary
+                busy={isPending("updateInstall")}
+                onClick={() => runOp("updateInstall", t("安装更新", "Install update"), undefined, { confirm: t(`安装 ${String(upd.latest_version ?? "")} 并重启面板，确认？`, `Install ${String(upd.latest_version ?? "")} and restart the panel?`) })}
+              />
+            ) : null}
+          </div>
+        }
       >
         <KV
           rows={[
@@ -1714,7 +2459,7 @@ function ServiceSection({ S, runOp, opPending }: { S: Any; runOp: RunOp; opPendi
             [t("最新版本", "Latest version"), String(upd.latest_version ?? "—")],
             [t("更新状态", "Update status"), <span key="u" className="font-semibold" style={{ color: upd.update_available ? "var(--warn)" : "var(--ok)" }}>{upd.update_available ? t("有新版本可更新", "Update available") : t("已是最新", "Up to date")}</span>],
             [t("已运行", "Uptime"), fmtDur(ov.uptime_sec)],
-            [t("账号", "Accounts"), t(`${num(ov.healthy)} 健康 / ${num(ov.total)} 总 · 冷却 ${num(ov.cooling)} · 禁用 ${num(ov.disabled)}`, `${num(ov.healthy)} healthy / ${num(ov.total)} total · ${num(ov.cooling)} cooling · ${num(ov.disabled)} disabled`)],
+            [t("账号", "Accounts"), t(`${num(ov.healthy)} 健康 / ${num(ov.total)} 总 · 冷却 ${num(ov.cooling)} · 禁用 ${num(ov.disabled)} · 暂停 ${num(ov.paused)}`, `${num(ov.healthy)} healthy / ${num(ov.total)} total · ${num(ov.cooling)} cooling · ${num(ov.disabled)} disabled · ${num(ov.paused)} paused`)],
             [t("余额刷新间隔", "Balance refresh interval"), ov.balance_refresh_sec ? t(`${num(ov.balance_refresh_sec)} 秒`, `${num(ov.balance_refresh_sec)}s`) : "—"],
             ["Redis", String(ov.redis_mode ?? "—")],
             [t("粘性会话", "Sticky sessions"), fmt(ov.sticky_sessions)],
@@ -1722,13 +2467,14 @@ function ServiceSection({ S, runOp, opPending }: { S: Any; runOp: RunOp; opPendi
             [t("上次检查更新", "Last update check"), fmtDate(upd.checked_at)],
           ]}
         />
+        {probe ? <p className="mt-2 text-[13px] font-semibold">{probe}</p> : null}
         {upd.release_url ? (
           <a href={String(upd.release_url)} target="_blank" rel="noreferrer" className="btn-gray mt-3 inline-flex rounded-full px-4 py-2 text-[13px] font-semibold">
             {t("查看 Release", "View release")}
           </a>
         ) : null}
       </Card>
-      <Card title={t("定时任务", "Scheduled Tasks")} sub={t("面板自动执行的计划", "What the panel runs automatically")}>
+      <Card title={t("定时任务", "Scheduled Tasks")} sub={t("面板自动执行的计划（改计划请回原面板配置页）", "What the panel runs automatically (edit in the original panel)")}>
         <KV
           rows={[
             [t("自动签到", "Auto check-in"), schedule.checkin_enabled === false ? t("关", "Off") : t(`开 · ${(schedule.checkin_hours ?? []).join("、") || "—"} 点`, `On · ${(schedule.checkin_hours ?? []).map((h: Any) => `${h}:00`).join(", ") || "—"}`)],
@@ -1749,12 +2495,17 @@ function ServiceSection({ S, runOp, opPending }: { S: Any; runOp: RunOp; opPendi
                   {c.protocol ? <Chip tone="blue">{String(c.protocol)}</Chip> : null}
                 </div>
                 {c.desc ? <p className="mt-0.5 text-[13px] text-[var(--dim)]">{c.desc}</p> : null}
+                {c.snippet ? <pre className="mt-1.5 overflow-x-auto text-xs whitespace-pre-wrap text-[var(--dim)]">{String(c.snippet).slice(0, 500)}</pre> : null}
               </div>
             ))}
           </div>
         </Card>
       ) : null}
-      <Card title={t("配置概览", "Config Overview")} sub={t("敏感项已打码，改配置请回原面板", "Secrets are masked — edit config in the original panel")}>
+      <Card
+        title={t("配置概览", "Config Overview")}
+        sub={t("敏感项已打码，改配置请回原面板（回传脱敏配置会覆盖密钥）", "Secrets are masked — edit config in the original panel")}
+        right={<OpBtn label={t("刷新配置", "Refresh config")} onClick={() => void fetchExtra(["config", "agents"])} />}
+      >
         <KV
           rows={Object.entries(cfg)
             .filter(([k]) => k !== "api_key")
