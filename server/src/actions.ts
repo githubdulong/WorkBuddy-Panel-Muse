@@ -10,38 +10,93 @@ import { settings } from "./schema";
 
 const ENDPOINTS: Record<string, string> = {
   overview: "overview",
-  usage: "usage?days=7",
+  usage: "usage?hours=168",
   packages: "packages",
   balhist: "balance_history?days=7",
   tasks: "tasks/live",
+  tasksQueue: "tasks/queue",
+  campaign: "campaign",
+  vouchers: "school/vouchers",
   models: "models",
+  modelsFresh: "models?refresh=1",
   modelRules: "model_rules",
   modelLimits: "model_limits",
+  modelLimitsFresh: "model_limits?refresh=1",
+  modelProbes: "model_probes",
   quotascan: "quotascan",
   proxies: "proxies",
   logs: "logs",
+  errorSummary: "error_summary",
+  requestMetrics: "request_metrics?recent=0",
+  cacheStats: "cache_stats",
+  creditHistory: "credit_history",
   config: "config",
   agents: "agent_config",
   update: "update",
 };
 
-const OPS: Record<string, (uid: string) => { path: string; method: string; body?: unknown }> = {
+type OpArgs = {
+  uid: string; code: string; value: string; value2: string; text: string;
+  flag: boolean; num: number; num2: number; num3: number; list: string[];
+};
+const acc = (a: OpArgs, suffix: string) => `accounts/${encodeURIComponent(a.uid)}/${suffix}`;
+// 白名单操作：与原项目 misakano7545/workbuddy2api-panel 路由逐一对应。
+// 不开放：login/import/export/add_apikey（凭证进出）、config 保存（回传脱敏配置会覆盖 api_key）。
+const OPS: Record<string, (a: OpArgs) => { path: string; method: string; body?: unknown; timeoutMs?: number }> = {
   checkinAll: () => ({ path: "checkin_all", method: "POST" }),
-  balanceAll: () => ({ path: "balance_all", method: "POST" }),
-  activityAll: () => ({ path: "activity_all", method: "POST" }),
-  travelAll: () => ({ path: "travel_all", method: "POST" }),
-  keepaliveAll: () => ({ path: "keepalive_all", method: "POST" }),
-  checkin: (uid) => ({ path: `accounts/${encodeURIComponent(uid)}/checkin`, method: "POST" }),
-  balance: (uid) => ({ path: `accounts/${encodeURIComponent(uid)}/balance`, method: "POST" }),
-  pause: (uid) => ({ path: `accounts/${encodeURIComponent(uid)}/pause`, method: "POST" }),
-  resume: (uid) => ({ path: `accounts/${encodeURIComponent(uid)}/resume`, method: "POST" }),
-  revive: (uid) => ({ path: `accounts/${encodeURIComponent(uid)}/revive`, method: "POST" }),
-  tasksAcceptAll: (uid) => ({ path: `accounts/${encodeURIComponent(uid)}/tasks/accept_all`, method: "POST" }),
-  tasksAutoAll: (uid) => ({ path: `accounts/${encodeURIComponent(uid)}/tasks/auto_all`, method: "POST" }),
-  tasksScanAll: () => ({ path: "tasks/scan_all", method: "POST" }),
+  balanceAll: () => ({ path: "balance_all", method: "POST", timeoutMs: 90000 }),
+  activityAll: () => ({ path: "activity_all", method: "POST", timeoutMs: 90000 }),
+  travelAll: () => ({ path: "travel_all", method: "POST", timeoutMs: 90000 }),
+  keepaliveAll: () => ({ path: "keepalive_all", method: "POST", timeoutMs: 90000 }),
+  reloadAccounts: () => ({ path: "accounts/reload", method: "POST" }),
+  restrictionRelease: () => ({ path: "restriction/release", method: "POST" }),
+  checkin: (a) => ({ path: acc(a, "checkin"), method: "POST", timeoutMs: 60000 }),
+  balance: (a) => ({ path: acc(a, "balance"), method: "POST", timeoutMs: 60000 }),
+  travel: (a) => ({ path: acc(a, "travel"), method: "POST", timeoutMs: 60000 }),
+  pause: (a) => ({ path: acc(a, "pause"), method: "POST" }),
+  resume: (a) => ({ path: acc(a, "resume"), method: "POST" }),
+  revive: (a) => ({ path: acc(a, "revive"), method: "POST" }),
+  disable: (a) => ({ path: acc(a, "disable"), method: "POST" }),
+  remove: (a) => ({ path: acc(a, "remove"), method: "POST" }),
+  probeBan: (a) => ({ path: acc(a, "probe_ban"), method: "POST", timeoutMs: 60000 }),
+  clearCooldown: (a) => ({ path: acc(a, "clear_cooldown"), method: "POST", body: a.value ? { model: a.value } : {} }),
+  remark: (a) => ({ path: acc(a, "remark"), method: "POST", body: { remark: a.value } }),
+  group: (a) => ({ path: acc(a, "group"), method: "POST", body: { group: a.value } }),
+  tasksAcceptAll: (a) => ({ path: acc(a, "tasks/accept_all"), method: "POST", timeoutMs: 90000 }),
+  tasksAutoAll: (a) => ({ path: acc(a, "tasks/auto_all"), method: "POST" }),
+  taskAccept: (a) => ({ path: acc(a, "tasks/accept"), method: "POST", body: { task_codes: [a.code] } }),
+  taskClaim: (a) => ({ path: acc(a, "tasks/claim"), method: "POST", body: { task_code: a.code } }),
+  taskAuto: (a) => ({ path: acc(a, "tasks/auto"), method: "POST", body: { task_code: a.code }, timeoutMs: 120000 }),
+  tasksScanAll: () => ({ path: "tasks/scan_all", method: "POST", timeoutMs: 120000 }),
+  tasksRunQueue: (a) => ({ path: "tasks/run_queue", method: "POST", body: { concurrency: Math.min(4, Math.max(1, a.num || 1)) }, timeoutMs: 120000 }),
+  campaignClaim: (a) => ({ path: "campaign/claim", method: "POST", body: { uids: a.list, dry_run: false }, timeoutMs: 120000 }),
   quotascanRun: () => ({ path: "quotascan/run", method: "POST" }),
+  modelHidden: (a) => ({ path: "model_hidden", method: "POST", body: { id: a.value, hidden: a.flag } }),
+  modelEffort: (a) => ({ path: "model_effort", method: "POST", body: { id: a.value, effort: a.value2 } }),
+  modelTest: (a) => ({ path: "models/test", method: "POST", body: { uid: a.uid, model: a.value }, timeoutMs: 120000 }),
+  modelRuleSave: (a) => ({ path: "model_rules", method: "POST", body: { id: a.code, name: a.value, mode: a.value2 || "deny", models: a.list, min_credits: a.num, note: a.text } }),
+  modelRuleDelete: (a) => ({ path: "model_rules/delete", method: "POST", body: { id: a.code } }),
+  modelRuleApply: (a) => ({ path: "model_rules/apply", method: "POST", body: { id: a.code, uids: a.list, assigned: a.flag } }),
+  accountModelRules: (a) => ({ path: acc(a, "model_rules"), method: "POST", body: { ids: a.list } }),
+  modelLimitsPreset: (a) => ({ path: "model_limits/policy", method: "POST", body: { op: "preset", id: a.code } }),
+  modelLimitsObserve: (a) => ({ path: "model_limits/policy", method: "POST", body: { op: "mode", observe: a.flag } }),
+  modelLimitsReset: () => ({ path: "model_limits/policy", method: "POST", body: { op: "reset" } }),
+  modelLimitsExport: (a) => ({ path: "model_limits/export", method: "POST", body: { format: a.value || "json" } }),
   proxiesCheck: () => ({ path: "proxies/check", method: "POST" }),
-  updateCheck: () => ({ path: "update/check", method: "POST" }),
+  proxyCheckOne: (a) => ({ path: `proxies/${encodeURIComponent(a.code)}/check`, method: "POST" }),
+  proxyDelete: (a) => ({ path: `proxies/${encodeURIComponent(a.code)}`, method: "DELETE" }),
+  proxyToggle: (a) => ({ path: `proxies/${encodeURIComponent(a.code)}`, method: "PATCH", body: { name: a.value, url: "", password: "", enabled: a.flag } }),
+  proxyImport: (a) => ({ path: "proxies", method: "POST", body: { lines: a.text }, timeoutMs: 60000 }),
+  proxyWarp: () => ({ path: "proxies/warp", method: "POST", timeoutMs: 90000 }),
+  proxyHealth: (a) => ({ path: "proxies/health", method: "PUT", body: { url: a.value, interval_seconds: a.num, timeout_seconds: a.num2, failure_threshold: a.num3, success_threshold: a.list.length ? Number(a.list[0]) || 1 : 1, max_bindings_per_proxy: 0, rebind_minutes: 0 } }),
+  accountProxy: (a) => ({ path: acc(a, "proxy"), method: "PUT", body: { mode: a.value || "direct", proxy_id: a.code, region: a.value2 } }),
+  realmProxy: (a) => ({ path: `proxies/realm/${a.code === "global" ? "global" : "cn"}`, method: "PUT", body: { mode: a.value || "direct", proxy_id: a.value2 } }),
+  errorAck: (a) => ({ path: "error_ack", method: "POST", body: { action: a.value || "ack", keys: a.list } }),
+  requestLogsClear: () => ({ path: "request_logs/clear", method: "POST" }),
+  usageSave: () => ({ path: "usage/save", method: "POST" }),
+  updateCheck: () => ({ path: "update/check", method: "POST", timeoutMs: 90000 }),
+  updateProbe: () => ({ path: "update/probe", method: "POST", timeoutMs: 90000 }),
+  updateInstall: () => ({ path: "update/install", method: "POST", timeoutMs: 120000 }),
 };
 
 function normalizeBase(raw: string): string | null {
@@ -121,12 +176,14 @@ async function fetchWithFallback(
   path: string,
   method = "GET",
   body?: unknown,
+  timeoutMs = 30000,
 ): Promise<FetchResult> {
   const preferProxy = isPrivateHost(base);
-  const first = await panelFetch(ctx, base, key, path, method, body, preferProxy, 30000);
+  const first = await panelFetch(ctx, base, key, path, method, body, preferProxy, timeoutMs);
   if (first.ok || !first.network || first.timedOut) return first;
-  // 连接层失败（非超时）才换通道；超时可能已执行，POST 不重发。
-  const second = await panelFetch(ctx, base, key, path, method, body, !preferProxy, 15000);
+  // 私有/Tailscale 地址直连必挂，不再白等第二通道（旧版点了要等两轮才报错，像没反应）。
+  if (preferProxy) return first;
+  const second = await panelFetch(ctx, base, key, path, method, body, true, Math.min(timeoutMs, 30000));
   return second.ok || !second.network ? second : first;
 }
 
@@ -162,7 +219,9 @@ export const Actions = {
     privileged: [contracts.panelBatch],
     request: z.object({
       ...creds,
-      only: z.array(z.string().max(40)).max(14).optional(),
+      only: z.array(z.string().max(40)).max(24).optional(),
+      usageHours: z.number().int().min(1).max(1440).optional(),
+      balhistDays: z.number().int().min(1).max(30).optional(),
     }),
     response: z.object({
       ok: z.boolean(),
@@ -195,7 +254,15 @@ export const Actions = {
           base,
           key: args.key,
           useProxy,
-          items: names.map((name) => ({ name, path: ENDPOINTS[name] ?? name })),
+          items: names.map((name) => ({
+            name,
+            path:
+              name === "usage" && args.usageHours
+                ? `usage?hours=${args.usageHours}`
+                : name === "balhist" && args.balhistDays
+                  ? `balance_history?days=${args.balhistDays}`
+                  : (ENDPOINTS[name] ?? name),
+          })),
           concurrency: names.length,
           deadlineMs: TOTAL_BUDGET_MS,
         });
@@ -247,6 +314,15 @@ export const Actions = {
       ...creds,
       op: z.string().min(1).max(40),
       uid: z.string().max(100).default(""),
+      code: z.string().max(200).default(""),
+      value: z.string().max(500).default(""),
+      value2: z.string().max(500).default(""),
+      text: z.string().max(8000).default(""),
+      flag: z.boolean().default(false),
+      num: z.number().int().min(0).max(100000000).default(0),
+      num2: z.number().int().min(0).max(100000).default(0),
+      num3: z.number().int().min(0).max(100000).default(0),
+      list: z.array(z.string().max(200)).max(128).default([]),
     }),
     response: z.object({
       ok: z.boolean(),
@@ -261,12 +337,12 @@ export const Actions = {
       if (!base) return { ok: false, error: "地址格式不对", message: null, data: null };
       const make = OPS[args.op];
       if (!make) return { ok: false, error: "不支持的操作", message: null, data: null };
-      const { path, method, body } = make(args.uid);
-      const r = await fetchWithFallback(ctx, base, args.key, path, method, body);
+      const { path, method, body, timeoutMs } = make(args);
+      const r = await fetchWithFallback(ctx, base, args.key, path, method, body, timeoutMs ?? 30000);
       if (!r.ok) {
         return {
           ok: false,
-          error: r.status === 401 ? "密码不对或已失效" : r.timedOut ? "操作超时：面板没在 30 秒内响应，稍后刷新确认结果" : r.network ? "连不上这个地址" : r.error,
+          error: r.status === 401 ? "密码不对或已失效" : r.timedOut ? "操作超时：面板长时间没响应，可能还在后台执行，稍后刷新确认结果" : r.network ? "连不上这个地址" : r.error,
           message: null,
           data: null,
         };
@@ -275,8 +351,19 @@ export const Actions = {
       let message: string | null = null;
       if (data && typeof data === "object") {
         const d = data as Record<string, unknown>;
-        if (typeof d.message === "string") message = d.message;
-        else if (typeof d.msg === "string") message = d.msg;
+        if (typeof d.message === "string" && d.message) message = d.message;
+        else if (typeof d.msg === "string" && d.msg) message = d.msg;
+        else if (typeof d.verdict === "string") message = d.detail ? `${d.verdict}：${String(d.detail)}` : d.verdict;
+        else if (typeof d.credits === "number") message = `余额已更新：${d.credits}${typeof d.credits_total === "number" && d.credits_total > 0 ? ` / ${d.credits_total}` : ""}`;
+        else if (d.started === true) message = typeof d.total === "number" ? `已启动，共 ${d.total} 项` : "已启动，后台执行中";
+        else if (d.queued === true) message = "已排队检测";
+        else if (d.restarting === true) message = "更新已安装，面板正在重启";
+        else if (typeof d.changed === "number") message = `已变更 ${d.changed} 个账号`;
+        else if (Array.isArray(d.released)) message = d.released.length ? `已释放 ${d.released.length} 个账号` : "没有被连坐暂停的账号";
+        else if (Array.isArray(d.results)) {
+          const okN = d.results.filter((x) => x && typeof x === "object" && (x as Record<string, unknown>).status === "added").length;
+          message = `导入完成：新增 ${okN} / 共 ${d.results.length} 条`;
+        }
       }
       return { ok: true, error: null, message, data };
     },
