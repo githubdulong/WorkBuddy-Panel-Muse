@@ -2,7 +2,6 @@ import { Component, useEffect, useMemo, useRef, useState, type CSSProperties, ty
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import {
-  Activity,
   ChartColumn,
   ChartPie,
   Cpu,
@@ -10,8 +9,10 @@ import {
   ListChecks,
   Network,
   Moon,
+  Plug,
   Radar,
   ScrollText,
+  Settings,
   ShieldCheck,
   TrendingUp,
   Users,
@@ -94,11 +95,12 @@ const SECTIONS: { id: string; labelZh: string; labelEn: string; groupZh: string;
   { id: "tasks", labelZh: "任务中心", labelEn: "Tasks", groupZh: "概览与资源", groupEn: "Overview & Resources", icon: ListChecks, color: "#ff2d55" },
   { id: "models", labelZh: "模型与档位", labelEn: "Models & Tiers", groupZh: "模型与路由", groupEn: "Models & Routing", icon: Cpu, color: "#af52de" },
   { id: "modelRules", labelZh: "模型规则", labelEn: "Model Rules", groupZh: "模型与路由", groupEn: "Models & Routing", icon: ShieldCheck, color: "#30b0c7" },
-  { id: "modelLimits", labelZh: "限流映射", labelEn: "Rate Limits", groupZh: "模型与路由", groupEn: "Models & Routing", icon: Gauge, color: "#8e8e93" },
+  { id: "modelLimits", labelZh: "模型限流映射", labelEn: "Model Rate Limits", groupZh: "模型与路由", groupEn: "Models & Routing", icon: Gauge, color: "#8e8e93" },
   { id: "quotascan", labelZh: "额度扫描", labelEn: "Quota Scan", groupZh: "模型与路由", groupEn: "Models & Routing", icon: Radar, color: "#32ade6" },
   { id: "proxies", labelZh: "代理池", labelEn: "Proxies", groupZh: "模型与路由", groupEn: "Models & Routing", icon: Network, color: "#00c7be" },
   { id: "logs", labelZh: "运行日志", labelEn: "Logs", groupZh: "监控与配置", groupEn: "Monitoring & Config", icon: ScrollText, color: "#636366" },
-  { id: "service", labelZh: "服务状态", labelEn: "Service", groupZh: "监控与配置", groupEn: "Monitoring & Config", icon: Activity, color: "#ff3b30" },
+  { id: "agents", labelZh: "客户端接入", labelEn: "Client Setup", groupZh: "监控与配置", groupEn: "Monitoring & Config", icon: Plug, color: "#ff3b30" },
+  { id: "config", labelZh: "配置", labelEn: "Config", groupZh: "监控与配置", groupEn: "Monitoring & Config", icon: Settings, color: "#48484a" },
 ];
 
 const ACC_COLORS = ["#007aff", "#ff9500", "#34c759", "#af52de", "#ff2d55", "#32ade6", "#ffcc00", "#5856d6"];
@@ -194,6 +196,67 @@ function KV({ rows }: { rows: [string, ReactNode][] }) {
         </div>
       ))}
     </div>
+  );
+}
+
+/* 任意接口字段完整展开：标量直显，对象/数组折叠展开，不丢字段 */
+function fmtVal(v: Any): string {
+  if (v === null || v === undefined || v === "") return "—";
+  if (typeof v === "boolean") return v ? t("开", "On") : t("关", "Off");
+  if (typeof v === "number") return Number.isInteger(v) ? fmt(v) : fmt1(v);
+  return String(v);
+}
+function DeepKV({ data, depth = 0 }: { data: Any; depth?: number }) {
+  if (!data || typeof data !== "object") return <span className="num text-sm">{fmtVal(data)}</span>;
+  const entries = Array.isArray(data) ? data.map((v, i) => [String(i), v] as [string, Any]) : Object.entries(data);
+  if (entries.length === 0) return <span className="text-sm text-[var(--dim)]">{t("空", "Empty")}</span>;
+  return (
+    <div className={depth > 0 ? "ml-3 border-l border-[var(--divider)] pl-3" : "divide-y divide-[var(--divider)]"}>
+      {entries.map(([k, v]) =>
+        v && typeof v === "object" ? (
+          <details key={k} className="py-1.5" open={depth === 0 && !Array.isArray(v) && Object.keys(v).length <= 8}>
+            <summary className="cursor-pointer text-sm">
+              <span className="num font-medium">{k}</span>
+              <span className="ml-2 text-xs text-[var(--dim)]">{Array.isArray(v) ? t(`${v.length} 项`, `${v.length} items`) : t(`${Object.keys(v).length} 项`, `${Object.keys(v).length} fields`)}</span>
+            </summary>
+            <DeepKV data={v} depth={depth + 1} />
+          </details>
+        ) : (
+          <div key={k} className="flex items-baseline justify-between gap-4 py-1.5 text-sm">
+            <span className="num shrink-0 text-[var(--dim)]">{k}</span>
+            <span className="num min-w-0 text-right font-medium break-all">{fmtVal(v)}</span>
+          </div>
+        ),
+      )}
+    </div>
+  );
+}
+function AllFields({ data, label }: { data: Any; label?: string }) {
+  if (!data || typeof data !== "object" || Object.keys(data).length === 0) return null;
+  return (
+    <details className="mt-2">
+      <summary className="cursor-pointer text-[13px] font-medium text-[var(--accent)]">{label ?? t("全部字段", "All fields")}</summary>
+      <div className="mt-1"><DeepKV data={data} /></div>
+    </details>
+  );
+}
+function CopyBtn({ text, label }: { text: string; label: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      className="btn-gray rounded-full px-3.5 py-1.5 text-[13px] font-medium whitespace-nowrap"
+      style={{ color: "var(--accent)" }}
+      onClick={() => {
+        void navigator.clipboard?.writeText(text).then(() => {
+          setDone(true);
+          window.setTimeout(() => setDone(false), 1600);
+        }).catch(() => undefined);
+      }}
+    >
+      {done ? t("已复制", "Copied") : label}
+    </button>
   );
 }
 
@@ -564,14 +627,14 @@ export function App() {
       return { ...old, sections: { ...old.sections, ...r.sections }, sectionErrors };
     });
   };
-  const fetchExtra = async (names: string[], opts?: { usageHours?: number; balhistDays?: number }) => {
+  const fetchExtra = async (names: string[], opts?: { usageHours?: number; balhistDays?: number; agentClient?: string; agentModel?: string }) => {
     if (!base || !key || names.length === 0) return;
     const r = await fetchStage2(names, opts).catch(() => null);
     if (r?.ok) mergeSections(r);
   };
-  const fetchStage2 = (only: string[], opts?: { usageHours?: number; balhistDays?: number }) =>
+  const fetchStage2 = (only: string[], opts?: { usageHours?: number; balhistDays?: number; agentClient?: string; agentModel?: string }) =>
     Promise.race([
-      api.fetchPanel({ base, key, only, usageHours: opts?.usageHours, balhistDays: opts?.balhistDays }),
+      api.fetchPanel({ base, key, only, usageHours: opts?.usageHours, balhistDays: opts?.balhistDays, agentClient: opts?.agentClient, agentModel: opts?.agentModel }),
       new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("panel-timeout")), 30000)),
     ]);
   const [usageHours, setUsageHours] = useState(168);
@@ -579,11 +642,12 @@ export function App() {
   const pickUsageHours = (h: number) => { setUsageHours(h); void fetchExtra(["usage"], { usageHours: h }); };
   const pickBalhistDays = (d: number) => { setBalhistDays(d); void fetchExtra(["balhist"], { balhistDays: d }); };
   const SECTION_EXTRAS: Record<string, string[]> = {
-    usage: ["cacheStats", "creditHistory"],
-    tasks: ["campaign", "vouchers", "tasksQueue"],
+    accounts: ["deviceToken", "transferBackups"],
+    usage: ["conversations", "cacheStats", "creditHistory"],
+    tasks: ["campaign", "vouchers", "tasksQueue", "tasksJobs", "tasksHistory"],
     models: ["modelProbes"],
-    logs: ["errorSummary", "requestMetrics"],
-    service: ["cacheStats", "requestMetrics", "errorSummary"],
+    logs: ["requestLogs", "errorSummary", "requestMetrics"],
+    config: ["deviceToken"],
   };
   useEffect(() => {
     const extras = SECTION_EXTRAS[section] ?? [];
@@ -1198,7 +1262,7 @@ function OpBtn({ label, onClick, disabled, primary, ariaLabel, busy, danger }: {
       aria-label={ariaLabel ?? label}
       disabled={disabled || busy}
       onClick={onClick}
-      className="btn-gray rounded-full px-3.5 py-1.5 text-[13px] font-medium whitespace-nowrap disabled:opacity-50"
+      className="btn-gray shrink-0 rounded-full px-3.5 py-1.5 text-[13px] font-medium whitespace-nowrap disabled:opacity-50"
       style={danger ? { color: "var(--bad)" } : primary ? { color: "var(--accent)" } : undefined}
     >
       {busy ? t("执行中…", "Running…") : label}
@@ -1271,7 +1335,7 @@ function SectionBody({
   pickUsageHours: (h: number) => void;
   balhistDays: number;
   pickBalhistDays: (d: number) => void;
-  fetchExtra: (names: string[]) => Promise<void>;
+  fetchExtra: (names: string[], opts?: { agentClient?: string; agentModel?: string }) => Promise<void>;
   sectionErrors: Record<string, string>;
 }) {
   if (loading && !S.overview) {
@@ -1284,12 +1348,12 @@ function SectionBody({
       </Card>
     );
   }
-  const errKey: Record<string, string> = { accounts: "overview", service: "update" };
+  const errKey: Record<string, string> = { accounts: "overview", config: "config", agents: "agents" };
   const err = sectionErrors[errKey[section] ?? section];
   const errNote = err ? <p className="mb-2 text-sm font-semibold text-[var(--bad)]">{t("这一块没拉到，点刷新重试，其余板块不受影响", "This section failed to load — tap Refresh; other sections are unaffected")}</p> : null;
   switch (section) {
     case "accounts":
-      return <AccountsSection S={S} accounts={accounts} runOp={runOp} isPending={isPending} errNote={errNote} />;
+      return <AccountsSection S={S} accounts={accounts} runOp={runOp} isPending={isPending} errNote={errNote} fetchExtra={fetchExtra} />;
     case "usage":
       return <UsageSection S={S} errNote={errNote} usageHours={usageHours} pickUsageHours={pickUsageHours} runOp={runOp} isPending={isPending} />;
     case "packages":
@@ -1310,8 +1374,10 @@ function SectionBody({
       return <ProxiesSection data={S.proxies} accounts={accounts} runOp={runOp} isPending={isPending} errNote={errNote} />;
     case "logs":
       return <LogsSection S={S} runOp={runOp} isPending={isPending} errNote={errNote} fetchExtra={fetchExtra} />;
-    case "service":
-      return <ServiceSection S={S} runOp={runOp} isPending={isPending} fetchExtra={fetchExtra} />;
+    case "agents":
+      return <AgentsSection S={S} errNote={errNote} fetchExtra={fetchExtra} />;
+    case "config":
+      return <ConfigSection S={S} runOp={runOp} isPending={isPending} errNote={errNote} fetchExtra={fetchExtra} />;
     default:
       return null;
   }
@@ -1326,11 +1392,38 @@ function accountState(a: Any): { label: string; tone: "ok" | "warn" | "bad" | "d
   return { label: t("健康", "Healthy"), tone: "ok" };
 }
 
-function AccountsSection({ S, accounts, runOp, isPending, errNote }: { S: Any; accounts: Any[]; runOp: RunOp; isPending: IsPending; errNote: ReactNode }) {
+function DeviceTokenCard({ dt, runOp, isPending }: { dt: Any; runOp: RunOp; isPending: IsPending }) {
+  if (!dt) return null;
+  return (
+    <Card
+      title={t("设备令牌", "Device Token")}
+      sub={t("只显示状态，不显示令牌正文", "Status only — the token itself is never shown")}
+      right={<OpBtn label={t("刷新令牌状态", "Refresh token status")} busy={isPending("deviceTokenRefresh")} onClick={() => runOp("deviceTokenRefresh", t("刷新设备令牌", "Refresh device token"))} />}
+    >
+      <KV
+        rows={[
+          [t("状态", "Status"), <span key="r" className="font-semibold" style={{ color: dt.ready ? "var(--ok)" : "var(--warn)" }}>{dt.ready ? t("已就绪", "Ready") : t("未就绪", "Not ready")}{dt.stale ? t(" · 已过期", " · stale") : ""}</span>],
+          [t("模式 / 来源", "Mode / source"), `${dt.mode ?? "—"} / ${dt.source ?? "—"}`],
+          [t("令牌长度", "Token length"), fmt(dt.token_len)],
+          [t("按号推送账号", "Per-account pushes"), fmt(dt.pushed_accounts)],
+          [t("更新时间", "Updated"), fmtDate(dt.updated_at)],
+          [t("过期时间", "Expires"), fmtDate(dt.expires_at)],
+        ]}
+      />
+      {dt.auto ? <AllFields data={dt.auto} label={t("内置供给器状态", "Built-in provider status")} /> : null}
+    </Card>
+  );
+}
+
+function AccountsSection({ S, accounts, runOp, isPending, errNote, fetchExtra }: { S: Any; accounts: Any[]; runOp: RunOp; isPending: IsPending; errNote: ReactNode; fetchExtra: (names: string[]) => Promise<void> }) {
   const ov = S.overview;
   const [editUid, setEditUid] = useState<string | null>(null);
   const [remark, setRemark] = useState("");
   const [group, setGroup] = useState("");
+  const [toggleUid, setToggleUid] = useState<string | null>(null);
+  const [toggleModel, setToggleModel] = useState("");
+  const [offLists, setOffLists] = useState<Record<string, Any[]>>({});
+  const backups: Any[] = Array.isArray(S.transferBackups?.backups) ? S.transferBackups.backups : [];
   const bulk: [string, string, boolean?][] = [
     ["checkinAll", t("全部签到", "Check in all"), true],
     ["balanceAll", t("刷新余额", "Refresh balances")],
@@ -1341,12 +1434,32 @@ function AccountsSection({ S, accounts, runOp, isPending, errNote }: { S: Any; a
     ["restrictionRelease", t("释放风控连坐", "Release restriction")],
   ];
   return (
+    <>
     <Card
       title={t("账号池", "Accounts")}
       sub={t("积分 · 签到 · 令牌到期 · 今日消耗", "Credits · check-in · token expiry · today's usage")}
       right={ov?.balance_refreshed_at ? <Chip tone="dim">{t("余额", "Balance")} {fmtDate(ov.balance_refreshed_at)}</Chip> : null}
     >
       {errNote}
+      {ov ? (
+        <div className="mb-3 grid grid-cols-4 gap-2 text-center">
+          {[
+            [t("健康", "Healthy"), `${num(ov.healthy)}/${num(ov.total) || accounts.length}`],
+            [t("冷却", "Cooling"), fmt(ov.cooling)],
+            [t("禁用", "Disabled"), fmt(ov.disabled)],
+            [t("暂停", "Paused"), fmt(ov.paused)],
+            [t("在途满", "In-flight full"), fmt(ov.in_flight_full)],
+            [t("粘性会话", "Sticky"), fmt(ov.sticky_sessions)],
+            ["Redis", String(ov.redis_mode ?? "—")],
+            [t("余额刷新", "Balance refresh"), ov.balance_refresh_sec ? `${num(ov.balance_refresh_sec)}s` : "—"],
+          ].map(([k, v]) => (
+            <div key={k} className="cell rounded-2xl px-1 py-2.5">
+              <div className="num truncate text-base font-semibold">{v}</div>
+              <div className="text-xs text-[var(--dim)]">{k}</div>
+            </div>
+          ))}
+        </div>
+      ) : null}
       <div className="mb-3 flex flex-wrap gap-2">
         {bulk.map(([opName, label, primary]) => (
           <OpBtn key={opName} label={label} primary={primary} busy={isPending(opName)} onClick={() => runOp(opName, label)} />
@@ -1408,9 +1521,38 @@ function AccountsSection({ S, accounts, runOp, isPending, errNote }: { S: Any; a
                   {num(a.in_flight) > 0 ? <Chip tone="blue">{t("在途", "In flight")} {num(a.in_flight)}/{num(a.in_flight_max)}</Chip> : null}
                   {a.disabled_reason ? <Chip tone="bad">{String(a.disabled_reason)}</Chip> : null}
                   {Array.isArray(a.rate_limited_models) && a.rate_limited_models.length ? (
-                    <Chip tone="warn">{t("模型限流", "Model limited")} {a.rate_limited_models.map((m: Any) => m.model).join(", ")}</Chip>
+                    <Chip tone="warn">{t("模型限流", "Model limited")} {a.rate_limited_models.map((m: Any) => `${m.model}${m.reset_at ? `→${fmtDate(m.reset_at)}` : ""}`).join(", ")}</Chip>
                   ) : null}
+                  {num(a.daily_credit_limit) > 0 ? <Chip tone={a.daily_credit_capped ? "bad" : "dim"}>{t("日预算", "Daily budget")} {fmt1(a.daily_credit_spent)}/{fmt1(a.daily_credit_limit)}{a.daily_credit_capped ? t(" 已达上限", " capped") : ""}</Chip> : null}
+                  {num(a.latency_ewma) > 0 ? <Chip tone="dim">{t("首字节", "TTFB")} {fmt(a.latency_ewma)}ms</Chip> : null}
+                  {a.reserve_blocked ? <Chip tone="warn">{t("保留积分停牌", "Reserve-blocked")} ≤{fmt(a.reserve_threshold)}</Chip> : null}
+                  {num(a.session_dead_fails) > 0 ? <Chip tone="warn">{t("会话失效连败", "Session-dead fails")} {num(a.session_dead_fails)}</Chip> : null}
+                  {a.renew_dead ? <Chip tone="bad">{t("续期已判死", "Renewal dead")}{a.renew_dead_kind ? ` ${a.renew_dead_kind}` : ""}</Chip> : null}
+                  {num(a.priority) > 0 ? <Chip tone="dim">{t("优先级", "Priority")} {num(a.priority)}</Chip> : null}
+                  {num(a.share) > 0 ? <Chip tone="dim">{t("份额", "Share")} {fmt1(a.share)}</Chip> : null}
+                  {num(a.success_count) > 0 || num(a.err_total) > 0 ? <Chip tone="dim">{t("成功", "OK")} {fmt(a.success_count)} · {t("错误", "Err")} {fmt(a.err_total)}</Chip> : null}
+                  {a.last_success ? <Chip tone="dim">{t("上次成功", "Last OK")} {fmtDate(a.last_success)}</Chip> : null}
+                  {a.last_err ? <Chip tone="dim">{t("上次错误", "Last err")} {fmtDate(a.last_err)}</Chip> : null}
+                  {a.cool_kind ? <Chip tone="warn">{t("冷却类型", "Cool kind")} {String(a.cool_kind)}{a.until ? ` →${fmtDate(a.until)}` : ""}</Chip> : null}
+                  {a.reason ? <Chip tone="dim">{String(a.reason)}</Chip> : null}
+                  {num(a.breaker_fails) > 0 ? <Chip tone="warn">{t("熔断连败", "Breaker fails")} {num(a.breaker_fails)}{a.breaker_until ? ` →${fmtDate(a.breaker_until)}` : ""}</Chip> : null}
+                  {a.degrade_until && new Date(a.degrade_until).getTime() > Date.now() ? <Chip tone="warn">{t("降权至", "Degraded until")} {fmtDate(a.degrade_until)}</Chip> : null}
+                  {a.domain ? <Chip tone="dim">{String(a.domain)}</Chip> : null}
+                  {a.disabled && num(a.credits_raw) > 0 ? <Chip tone="dim">{t("禁用前余额", "Balance before disable")} {fmt(a.credits_raw)}</Chip> : null}
+                  {a.disabled_at ? <Chip tone="dim">{t("禁用时间", "Disabled at")} {fmtDate(a.disabled_at)}</Chip> : null}
                 </div>
+                {Array.isArray(a.credits_expiry_buckets) && a.credits_expiry_buckets.length ? (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {a.credits_expiry_buckets.map((b: Any, j: number) => (
+                      <Chip key={j} tone="warn"><span className="num">{fmt(b.remain)} {t("分", "cr")} · {b.date ?? fmtDay(b.expires_at)} {t("到期", "expires")}</span></Chip>
+                    ))}
+                  </div>
+                ) : null}
+                {Array.isArray(a.model_costs) && a.model_costs.length ? (
+                  <div className="num mt-2 text-xs text-[var(--dim)]">
+                    {t("模型成本（分/1k）", "Model cost (cr/1k)")}: {a.model_costs.slice(0, 6).map((m: Any) => `${m.model} ${fmt1(m.cost_per_1k)}`).join(" · ")}
+                  </div>
+                ) : null}
                 <div className="mt-2.5 flex flex-wrap gap-2">
                   {personal ? btn("checkin", a.checkin_done ? t("已签", "Checked in") : t("签到", "Check in")) : null}
                   {btn("balance", a.enterprise ? t("额度", "Quota") : t("刷新余额", "Refresh balance"))}
@@ -1425,6 +1567,11 @@ function AccountsSection({ S, accounts, runOp, isPending, errNote }: { S: Any; a
                   {!a.disabled
                     ? btn("disable", t("禁用", "Disable"), { confirm: t("禁用后该账号不再参与选号，保号任务默认也跳过，需手动解冻恢复。只是临时让位请用「暂停选号」。确认禁用？", "A disabled account leaves rotation and keepalive tasks until manually revived. Use Pause for a temporary break. Disable anyway?") })
                     : null}
+                  <OpBtn
+                    label={t("模型开关", "Model toggle")}
+                    ariaLabel={t(`${name} 模型开关`, `Model toggle ${name}`)}
+                    onClick={() => setToggleUid(toggleUid === a.uid ? null : a.uid)}
+                  />
                   <OpBtn
                     label={t("备注/分组", "Remark/Group")}
                     ariaLabel={t(`${name} 备注分组`, `Remark and group ${name}`)}
@@ -1447,12 +1594,83 @@ function AccountsSection({ S, accounts, runOp, isPending, errNote }: { S: Any; a
                     </div>
                   </div>
                 ) : null}
+                {toggleUid === a.uid ? (
+                  <div className="mt-2.5 flex flex-col gap-2">
+                    <div className="flex flex-wrap gap-2">
+                      <input aria-label={t("模型名", "Model name")} value={toggleModel} onChange={(e) => setToggleModel(e.target.value)} placeholder={t("模型名，如 gpt-5（可带 cn:/global: 前缀）", "Model name, e.g. gpt-5")} className="num min-w-0 flex-1 rounded-full bg-[var(--surface)] px-3.5 py-2 text-sm outline-none placeholder:text-[var(--dim)]" />
+                      <OpBtn
+                        label={t("关闭该模型", "Turn model off")}
+                        danger
+                        disabled={!toggleModel.trim()}
+                        busy={isPending("modelToggle", a.uid, { value: toggleModel.trim(), flag: true })}
+                        onClick={() => runOp("modelToggle", t(`${name} 关闭模型 ${toggleModel.trim()}`, `Turn off ${toggleModel.trim()} for ${name}`), a.uid, { value: toggleModel.trim(), flag: true, onData: (d) => { const list = (d as Any)?.list; if (Array.isArray(list)) setOffLists((p) => ({ ...p, [a.uid]: list })); } })}
+                      />
+                      <OpBtn
+                        label={t("恢复该模型", "Turn model on")}
+                        primary
+                        disabled={!toggleModel.trim()}
+                        busy={isPending("modelToggle", a.uid, { value: toggleModel.trim(), flag: false })}
+                        onClick={() => runOp("modelToggle", t(`${name} 恢复模型 ${toggleModel.trim()}`, `Turn on ${toggleModel.trim()} for ${name}`), a.uid, { value: toggleModel.trim(), flag: false, onData: (d) => { const list = (d as Any)?.list; if (Array.isArray(list)) setOffLists((p) => ({ ...p, [a.uid]: list })); } })}
+                      />
+                    </div>
+                    {(offLists[a.uid] ?? []).length ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        <span className="text-[13px] text-[var(--dim)]">{t("已手动关闭", "Manually off")}:</span>
+                        {(offLists[a.uid] ?? []).map((m: Any, j: number) => (
+                          <Chip key={j} tone="bad">{String(m.model ?? m)}{m.note ? ` · ${m.note}` : ""}{m.since ? ` · ${m.since}` : ""}</Chip>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-[13px] text-[var(--dim)]">{t("手动关闭是永久意图，自动机制不会恢复；开关后这里显示该账号已关闭清单。", "Manual off is permanent intent; after toggling, the off list shows here.")}</p>
+                    )}
+                  </div>
+                ) : null}
+                <AllFields data={a} />
               </div>
             );
           })}
         </div>
       )}
+      {ov?.model_fallback && Object.keys(ov.model_fallback).length ? <AllFields data={ov.model_fallback} label={t("模型降级路由表", "Model fallback table")} /> : null}
+      {ov?.model_locks ? <AllFields data={ov.model_locks} label={t("模型锁", "Model locks")} /> : null}
+      {ov?.reload ? <AllFields data={ov.reload} label={t("账号重载状态", "Reload status")} /> : null}
+      {ov?.rescue_today ? <AllFields data={ov.rescue_today} label={t("今日救援", "Rescue today")} /> : null}
+      {ov?.proxy_pool ? <AllFields data={ov.proxy_pool} label={t("代理池概览", "Proxy pool summary")} /> : null}
     </Card>
+    <DeviceTokenCard dt={S.deviceToken} runOp={runOp} isPending={isPending} />
+    <Card
+      title={t("账号转移备份", "Transfer Backups")}
+      sub={t("导入前自动留的批次快照，只读列表；回滚会还原凭据与池状态", "Batch snapshots taken before imports; rollback restores credentials and pool state")}
+      right={<OpBtn label={t("刷新备份", "Refresh backups")} onClick={() => void fetchExtra(["transferBackups"])} />}
+    >
+      {backups.length === 0 ? (
+        <Empty text={t("暂无转移备份", "No transfer backups")} />
+      ) : (
+        <div className="flex flex-col gap-2">
+          {backups.map((b, i) => (
+            <div key={b.backup_id ?? i} className="cell flex flex-wrap items-center gap-2 rounded-2xl p-3.5 text-sm">
+              <span className="num min-w-0 flex-1 truncate font-semibold">{String(b.backup_id)}</span>
+              {b.operation ? <Chip tone="dim">{String(b.operation)}</Chip> : null}
+              <Chip tone="dim">{t(`${num(b.accounts)} 个账号`, `${num(b.accounts)} accounts`)}</Chip>
+              <span className="num text-xs text-[var(--dim)]">{fmtDate(b.created_at)}</span>
+              {b.rolled_back ? (
+                <Chip tone="dim">{t("已回滚", "Rolled back")}</Chip>
+              ) : (
+                <OpBtn
+                  label={t("回滚", "Rollback")}
+                  danger
+                  ariaLabel={t(`回滚备份 ${b.backup_id}`, `Rollback backup ${b.backup_id}`)}
+                  busy={isPending("transferRollback", undefined, { code: String(b.backup_id) })}
+                  onClick={() => runOp("transferRollback", t(`回滚备份 ${b.backup_id}`, `Rollback backup ${b.backup_id}`), undefined, { code: String(b.backup_id), confirm: t("回滚将还原该批次导入前的凭据文件、池成员与分组/备注，新建账号会被移除。确认回滚？", "Rollback restores credentials, pool membership, groups and remarks from before that import; newly created accounts are removed. Continue?") })}
+                />
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      <p className="mt-3 text-[13px] text-[var(--dim)]">{t("登录、导入、导出、添加 API Key 涉及凭证进出，不在本面板开放，请回原面板操作。", "Login, import, export and adding API keys move credentials and stay in the original panel.")}</p>
+    </Card>
+    </>
   );
 }
 
@@ -1466,6 +1684,12 @@ function UsageSection({ S, errNote, usageHours, pickUsageHours, runOp, isPending
   const maxReq = Math.max(1, ...series.map((s) => num(s.requests)));
   const rangeLabel = usageHours <= 24 ? t("近 24 小时", "Last 24 hours") : usageHours <= 72 ? t("近 3 天", "Last 3 days") : usageHours <= 168 ? t("近 7 天", "Last 7 days") : t("近 30 天", "Last 30 days");
   const cacheRows: Any[] = Array.isArray(S.cacheStats?.data) ? S.cacheStats.data : Array.isArray(S.cacheStats?.data?.models) ? S.cacheStats.data.models : [];
+  const byRealm: Any[] = Array.isArray(usage?.by_realm) ? usage.by_realm : [];
+  const creditByAccount: Any[] = Array.isArray(usage?.credit_by_account) ? usage.credit_by_account : [];
+  const creditByModel: Any[] = Array.isArray(usage?.credit_by_model) ? usage.credit_by_model : [];
+  const conv = S.conversations;
+  const convRows: Any[] = Array.isArray(conv?.conversations) ? conv.conversations : [];
+  const creditEntries: Any[] = Array.isArray(S.creditHistory?.entries) ? S.creditHistory.entries : [];
   return (
     <>
       <Card
@@ -1499,6 +1723,12 @@ function UsageSection({ S, errNote, usageHours, pickUsageHours, runOp, isPending
                 [t("总 Tokens", "Total tokens"), fmtK(tot.total_tokens)],
                 [t("缓存命中", "Cache hit"), `${fmt1(tot.cache_hit_rate)}%`],
                 [t("平均延迟", "Avg latency"), `${fmt1(num(tot.avg_latency_ms) / 1000)}s`],
+                [t("输入 Tokens", "Prompt tokens"), fmtK(tot.prompt_tokens)],
+                [t("输出 Tokens", "Completion tokens"), fmtK(tot.completion_tokens)],
+                [t("缓存命中 Tokens", "Cache-hit tokens"), fmtK(tot.cache_hit_tokens)],
+                [t("平均吐字", "Avg TPS"), `${fmt1(tot.avg_tokens_per_second)}/s`],
+                [t("积分样本", "Credit samples"), fmt(tot.credit_samples)],
+                [t("每百万 Tokens 积分", "Credits / 1M tokens"), fmt1(tot.credits_per_1m_tokens)],
               ].map(([k, v]) => (
                 <div key={k} className="cell rounded-2xl px-1 py-3">
                   <div className="num text-lg font-semibold">{v}</div>
@@ -1554,6 +1784,102 @@ function UsageSection({ S, errNote, usageHours, pickUsageHours, runOp, isPending
           </div>
         </Card>
       ) : null}
+      {byRealm.length ? (
+        <Card title={t("按域", "By realm")}>
+          <div className="flex flex-col gap-2">
+            {byRealm.map((r, i) => (
+              <div key={r.key ?? i} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
+                <span className="min-w-0 flex-1 truncate font-semibold">{r.key === "cn" ? t("国内", "CN") : r.key === "global" ? t("国际", "Global") : String(r.key)}</span>
+                <span className="num text-xs text-[var(--dim)]">{fmt(r.requests)} {t("请求", "req")} · {t("错误", "err")} {fmt(r.errors)} · {fmtK(r.total_tokens)} tok · {t("缓存", "cache")} {fmt1(r.cache_hit_rate)}% · {fmt1(num(r.avg_latency_ms) / 1000)}s</span>
+                <span className="num w-16 text-right font-semibold">{fmt1(r.credits)} {t("分", "cr")}</span>
+              </div>
+            ))}
+          </div>
+          {usage ? (
+            <p className="num mt-3 text-xs text-[var(--dim)]">
+              {t("统计桶", "Buckets")} {fmt(usage.buckets)} · {t("用量文件", "Usage file")} {fmtK(usage.file_bytes)}B
+              {usage.window_from ? ` · ${fmtDate(usage.window_from)} → ${fmtDate(usage.window_to)}` : ""}
+              {usage.generated ? ` · ${t("生成于", "generated")} ${fmtDate(usage.generated)}` : ""}
+              {num(usage.failed_flushes) > 0 ? ` · ${t("落盘失败", "flush failures")} ${num(usage.failed_flushes)}` : ""}
+            </p>
+          ) : null}
+          {usage?.last_error ? <p className="mt-1 text-[13px] font-semibold text-[var(--bad)]">{String(usage.last_error)}</p> : null}
+        </Card>
+      ) : null}
+      {creditByAccount.length || creditByModel.length ? (
+        <Card title={t("积分消耗明细", "Credit breakdown")} sub={t("实测扣费口径（有 credit 样本的请求）", "Measured charges only (requests with credit samples)")}>
+          {creditByAccount.length ? (
+            <>
+              <div className="mb-1.5 text-[13px] font-semibold text-[var(--dim)]">{t("按账号", "By account")}</div>
+              <div className="flex flex-col gap-1.5 text-sm">
+                {creditByAccount.map((r, i) => (
+                  <div key={r.key ?? i} className="flex flex-wrap items-baseline gap-x-2">
+                    <span className="min-w-0 flex-1 truncate font-semibold">{r.nickname ?? r.key}</span>
+                    <span className="num text-xs text-[var(--dim)]">{fmt(r.requests)} {t("请求", "req")} · {t("样本", "samples")} {fmt(r.credit_samples)} · {fmtK(r.credit_tokens)} tok · {fmt1(r.credits_per_1m_tokens)} {t("分/百万", "cr/1M")}</span>
+                    <span className="num w-16 text-right font-semibold">{fmt1(r.credits)} {t("分", "cr")}</span>
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : null}
+          {creditByModel.length ? (
+            <>
+              <div className="mt-3 mb-1.5 text-[13px] font-semibold text-[var(--dim)]">{t("按模型", "By model")}</div>
+              <div className="flex flex-col gap-1.5 text-sm">
+                {creditByModel.slice(0, 15).map((r, i) => (
+                  <div key={`${r.key}-${r.rate ?? ""}-${i}`} className="flex flex-wrap items-baseline gap-x-2">
+                    <span className="min-w-0 flex-1 truncate font-semibold">{r.key}{r.rate ? <span className="text-[var(--dim)]"> ×{r.rate}</span> : null}</span>
+                    <span className="num text-xs text-[var(--dim)]">{fmt(r.requests)} {t("请求", "req")} · {t("样本", "samples")} {fmt(r.credit_samples)} · {fmt1(r.credits_per_1m_tokens)} {t("分/百万", "cr/1M")}</span>
+                    <span className="num w-16 text-right font-semibold">{fmt1(r.credits)} {t("分", "cr")}</span>
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : null}
+        </Card>
+      ) : null}
+      <Card
+        title={t("会话消耗", "Conversations")}
+        sub={conv ? (conv.enabled ? t(`共 ${fmt(conv.conversations_total)} 个会话 · 扫描 ${fmt(conv.scanned_events)} 条请求${conv.partial ? " · 部分扫描" : ""}`, `${fmt(conv.conversations_total)} conversations · ${fmt(conv.scanned_events)} requests scanned${conv.partial ? " · partial" : ""}`) : t("请求归档未开启，无会话数据", "Request archive is off — no conversation data")) : t("按会话归集一次对话花了多少", "How much one conversation cost")}
+      >
+        {convRows.length === 0 ? (
+          <Empty text={conv && !conv.enabled ? t("归档未开启", "Archive off") : t("暂无会话数据", "No conversations yet")} />
+        ) : (
+          <div className="flex flex-col gap-2">
+            {convRows.slice(0, 30).map((c, i) => (
+              <div key={c.key ?? i} className="cell rounded-2xl p-3 text-sm">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <span className="num min-w-0 flex-1 truncate font-semibold">{String(c.key).slice(0, 24)}</span>
+                  {c.source ? <Chip tone="dim">{String(c.source)}</Chip> : null}
+                  <span className="num font-semibold">{fmt1(c.credit)} {t("分", "cr")}</span>
+                </div>
+                <div className="num mt-1 text-xs text-[var(--dim)]">
+                  {fmtDate(c.first_seen)} → {fmtDate(c.last_seen)} · {fmt(c.requests)} {t("请求", "req")} · {t("错误", "err")} {fmt(c.errors)} · {fmtK(c.total_tokens)} tok
+                  {Array.isArray(c.models) && c.models.length ? ` · ${c.models.join(", ")}` : ""}
+                  {Array.isArray(c.accounts) && c.accounts.length ? ` · ${c.accounts.join(", ")}` : ""}
+                </div>
+              </div>
+            ))}
+            {conv?.unattributed && num(conv.unattributed.requests) > 0 ? (
+              <p className="num text-[13px] text-[var(--dim)]">{t("未归属会话", "Unattributed")}: {fmt(conv.unattributed.requests)} {t("请求", "req")} · {fmt1(conv.unattributed.credit)} {t("分", "cr")}</p>
+            ) : null}
+          </div>
+        )}
+      </Card>
+      {creditEntries.length ? (
+        <Card title={t("积分流水", "Credit history")} sub={t("余额变动记录（新到旧）", "Balance changes, newest first")}>
+          <div className="flex flex-col gap-1.5 text-sm">
+            {creditEntries.slice(0, 30).map((e, i) => (
+              <div key={i} className="flex flex-wrap items-baseline gap-x-2">
+                <span className="num shrink-0 text-xs text-[var(--dim)]">{fmtDate(e.time)}</span>
+                <span className="min-w-0 flex-1 truncate font-semibold">{e.nickname ?? String(e.uid ?? "").slice(0, 8)}</span>
+                <span className="num text-xs text-[var(--dim)]">{fmt(e.before)} → {fmt(e.after)}</span>
+                <span className="num w-16 text-right font-semibold" style={{ color: num(e.delta) < 0 ? "var(--bad)" : "var(--ok)" }}>{signed(num(e.delta))}</span>
+              </div>
+            ))}
+          </div>
+        </Card>
+      ) : null}
       {cacheRows.length ? (
         <Card title={t("模型缓存统计", "Model cache stats")} sub={t("缓存存活样本与建议 TTL", "Cache lifetime samples & suggested TTL")}>
           <div className="flex flex-col gap-1.5 text-sm">
@@ -1584,12 +1910,16 @@ function PackagesSection({ packages, errNote }: { packages: Any; errNote: ReactN
         <div className="flex flex-col gap-3">
           {accs.map((a, i) => (
             <div key={a.uid ?? i} className="cell rounded-2xl p-3.5">
-              <div className="flex items-baseline gap-2">
+              <div className="flex flex-wrap items-baseline gap-2">
                 <span className="h-3 w-3 rounded-[4px]" style={{ background: ACC_COLORS[i % ACC_COLORS.length] }} />
                 <span className="flex-1 truncate font-semibold">{a.nickname}</span>
+                {a.realm ? <Chip tone="blue">{a.realm === "cn" ? t("国内", "CN") : t("国际", "Global")}</Chip> : null}
+                {a.plan && a.plan !== "unknown" ? <Chip tone="dim">{String(a.plan)}</Chip> : null}
                 <span className="num font-semibold">{fmt(a.remain)}</span>
                 <span className="num text-sm text-[var(--dim)]">/ {fmt(a.size)}</span>
               </div>
+              {a.plan_evidence ? <p className="mt-1 text-xs text-[var(--dim)]">{t("套餐依据", "Plan evidence")}: {String(a.plan_evidence)}</p> : null}
+              {a.error ? <p className="mt-1 text-[13px] font-semibold text-[var(--bad)]">{String(a.error)}</p> : null}
               <div className="mt-2 flex flex-col gap-2">
                 {(Array.isArray(a.packages) ? a.packages : []).map((p: Any, j: number) => {
                   const exp = p.expires_at ? new Date(num(p.expires_at)) : null;
@@ -1604,6 +1934,13 @@ function PackagesSection({ packages, errNote }: { packages: Any; errNote: ReactN
                         ) : null}
                       </div>
                       <div className="mt-1"><Bar value={num(p.remain)} max={Math.max(1, num(p.size))} color={ACC_COLORS[i % ACC_COLORS.length]!} /></div>
+                      <div className="num mt-1 text-xs text-[var(--dim)]">
+                        {t("已用", "Used")} {fmt(p.used)}
+                        {p.created_at ? ` · ${t("发放", "granted")} ${fmtDay(p.created_at)}` : ""}
+                        {p.end_time ? ` · ${t("周期结束", "cycle ends")} ${fmtDay(p.end_time)}` : ""}
+                        {p.package_code ? ` · ${p.package_code}` : ""}
+                        {p.sub_product_code ? ` · ${p.sub_product_code}` : ""}
+                      </div>
                     </div>
                   );
                 })}
@@ -1654,11 +1991,29 @@ function BalhistSection({ balhist, errNote, days, pickDays }: { balhist: Any; er
                 </div>
                 <WaveChart values={vals} height={64} color={ACC_COLORS[i % ACC_COLORS.length]!} />
                 <div className="num flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-xs text-[var(--dim)]">
-                  <span>{t("低", "Low")} {fmt(s.min)} · {t("高", "High")} {fmt(s.max)}</span>
+                  <span>{t("低", "Low")} {fmt(s.min)} · {t("高", "High")} {fmt(s.max)} · {vals.length} {t("个采样点", "samples")}</span>
                   {daily.length ? (
                     <span>{daily.map((d: Any) => `${String(d.day).slice(5)} ${signed(num(d.change))}`).join(" · ")}</span>
                   ) : null}
                 </div>
+                {daily.length ? (
+                  <details className="mt-2">
+                    <summary className="cursor-pointer text-[13px] font-medium text-[var(--accent)]">{t("逐日明细", "Daily detail")}</summary>
+                    <div className="mt-1.5 flex flex-col gap-1 text-sm">
+                      {[...daily].reverse().map((d: Any, j: number) => (
+                        <div key={j} className="flex flex-wrap items-baseline gap-x-2">
+                          <span className="num shrink-0 text-[var(--dim)]">{String(d.day)}</span>
+                          <span className="num flex-1 text-xs text-[var(--dim)]">
+                            {d.open !== undefined ? `${t("开", "open")} ${fmt(d.open)} · ` : ""}
+                            {d.close !== undefined ? `${t("收", "close")} ${fmt(d.close)} · ` : ""}
+                            {d.min !== undefined ? `${t("低", "low")} ${fmt(d.min)} · ${t("高", "high")} ${fmt(d.max)}` : ""}
+                          </span>
+                          <span className="num font-semibold" style={{ color: num(d.change) < 0 ? "var(--bad)" : "var(--ok)" }}>{signed(num(d.change))}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                ) : null}
               </div>
             );
           })}
@@ -1676,7 +2031,12 @@ function TasksSection({ S, runOp, isPending, errNote, fetchExtra }: { S: Any; ru
   const campAccs: Any[] = Array.isArray(campaign?.accounts) ? campaign.accounts : [];
   const readyUids = campAccs.filter((a) => Array.isArray(a.ready) && a.ready.length).map((a) => String(a.uid));
   const voucherAccs: Any[] = Array.isArray(S.vouchers?.accounts) ? S.vouchers.accounts : [];
+  const jobs: Any[] = Array.isArray(S.tasksJobs?.jobs) ? S.tasksJobs.jobs : [];
+  const history: Any[] = Array.isArray(S.tasksHistory?.items) ? S.tasksHistory.items : [];
   const [conc, setConc] = useState(1);
+  const [histQ, setHistQ] = useState("");
+  const shownHistory = history.filter((h) => !histQ || `${h.nickname} ${h.task} ${h.status} ${h.note}`.toLowerCase().includes(histQ.toLowerCase())).slice(0, 40);
+  const jobTone = (s: string) => (s === "finished" ? "var(--ok)" : s === "error" || s === "interrupted" ? "var(--bad)" : s === "running" ? "var(--accent)" : "var(--dim)");
   return (
     <>
       <Card
@@ -1766,6 +2126,75 @@ function TasksSection({ S, runOp, isPending, errNote, fetchExtra }: { S: Any; ru
         )}
       </Card>
       <Card
+        title={t("后台任务作业", "Background Jobs")}
+        sub={S.tasksJobs ? t(`自动任务${S.tasksJobs.auto_enabled ? "已开启" : "未开启"} · 每账号最新一条作业`, `Auto tasks ${S.tasksJobs.auto_enabled ? "on" : "off"} · latest job per account`) : t("后台自动执行的结果", "Background auto-run results")}
+        right={<OpBtn label={t("刷新作业", "Refresh jobs")} onClick={() => void fetchExtra(["tasksJobs", "tasksHistory"])} />}
+      >
+        {jobs.length === 0 ? (
+          <Empty text={t("暂无后台作业记录", "No background jobs yet")} />
+        ) : (
+          <div className="flex flex-col gap-2">
+            {jobs.map((job, i) => (
+              <div key={job.id ?? i} className="cell rounded-2xl p-3.5 text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate font-semibold">{job.nickname ?? String(job.uid ?? "").slice(0, 8)}</span>
+                  {job.realm ? <Chip tone="blue">{job.realm === "cn" ? t("国内", "CN") : t("国际", "Global")}</Chip> : null}
+                  {job.trigger ? <Chip tone="dim">{String(job.trigger)}</Chip> : null}
+                  <span className="shrink-0 font-semibold" style={{ color: jobTone(String(job.status)) }}>● {String(job.status)}</span>
+                </div>
+                <div className="num mt-1 text-xs text-[var(--dim)]">
+                  {t("进度", "Progress")} {num(job.completed)}/{num(job.total)}
+                  {job.current_task ? ` · ${t("当前", "now")} ${job.current_task}` : ""}
+                  {` · ${t("开始", "started")} ${fmtDate(job.started_at)} · ${t("更新", "updated")} ${fmtDate(job.updated_at)}`}
+                  {job.finished_at ? ` · ${t("完成", "finished")} ${fmtDate(job.finished_at)}` : ""}
+                </div>
+                {num(job.total) > 0 ? <div className="mt-1.5"><Bar value={num(job.completed)} max={num(job.total)} color="var(--accent)" /></div> : null}
+                {job.message ? <p className="mt-1 text-[13px]">{String(job.message)}</p> : null}
+                {job.error ? <p className="mt-1 text-[13px] font-semibold text-[var(--bad)]">{String(job.error)}</p> : null}
+                {Array.isArray(job.results) && job.results.length ? (
+                  <details className="mt-1.5">
+                    <summary className="cursor-pointer text-[13px] font-medium text-[var(--accent)]">{t(`逐项结果（${job.results.length}）`, `Item results (${job.results.length})`)}</summary>
+                    <div className="mt-1 flex flex-col gap-1 text-[13px]">
+                      {job.results.map((r: Any, j: number) => (
+                        <div key={j} className="flex flex-wrap items-baseline gap-x-2">
+                          <span className="min-w-0 flex-1 truncate">{String(r.title ?? r.task ?? r.code ?? `#${j + 1}`)}</span>
+                          <span className="num text-xs text-[var(--dim)]">{String(r.status ?? (r.ok ? "ok" : ""))}{r.note ? ` · ${r.note}` : ""}{r.error ? ` · ${r.error}` : ""}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+      <Card title={t("任务历史", "Task History")} sub={S.tasksHistory ? t(`最近 ${fmt(S.tasksHistory.count)} 条执行记录`, `Latest ${fmt(S.tasksHistory.count)} runs`) : t("任务执行记录", "Task run records")}>
+        {S.tasksHistory?.error ? <p className="mb-2 text-[13px] font-semibold text-[var(--bad)]">{String(S.tasksHistory.error)}</p> : null}
+        <input
+          aria-label={t("搜索任务历史", "Search task history")}
+          value={histQ}
+          onChange={(e) => setHistQ(e.target.value)}
+          placeholder={t("搜索账号 / 任务 / 状态", "Search account / task / status")}
+          className="cell mb-3 w-full rounded-full px-4 py-2.5 text-sm outline-none placeholder:text-[var(--dim)]"
+        />
+        {shownHistory.length === 0 ? (
+          <Empty text={t("暂无任务历史", "No task history yet")} />
+        ) : (
+          <div className="flex flex-col gap-1.5 text-sm">
+            {shownHistory.map((h, i) => (
+              <div key={i} className="flex flex-wrap items-baseline gap-x-2">
+                <span className="num shrink-0 text-xs text-[var(--dim)]">{fmtDate(h.ts)}</span>
+                <span className="min-w-0 flex-1 truncate"><span className="font-semibold">{h.nickname ?? String(h.uid ?? "").slice(0, 8)}</span> · {String(h.task)}</span>
+                {h.trigger ? <span className="text-xs text-[var(--dim)]">{String(h.trigger)}</span> : null}
+                <span className="shrink-0 text-[13px] font-semibold" style={{ color: h.ok ? "var(--ok)" : "var(--bad)" }}>{String(h.status ?? (h.ok ? "ok" : "error"))}</span>
+                {h.note ? <span className="w-full truncate text-xs text-[var(--dim)]" title={String(h.note)}>{String(h.note)}</span> : null}
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+      <Card
         title={t("运营活动", "Campaign")}
         sub={campaign ? t(`${num(campaign.accounts_ready)} 个账号有可领奖励`, `${num(campaign.accounts_ready)} accounts have claimable rewards`) : t("活动进度与领奖", "Campaign progress & rewards")}
         right={
@@ -1786,10 +2215,20 @@ function TasksSection({ S, runOp, isPending, errNote, fetchExtra }: { S: Any; ru
         ) : (
           <div className="flex flex-col gap-2 text-sm">
             {campAccs.map((a, i) => (
-              <div key={a.uid ?? i} className="flex items-baseline gap-2">
-                <span className="min-w-0 flex-1 truncate font-semibold">{a.nickname}</span>
-                {a.error ? <span className="truncate text-xs text-[var(--dim)]">{String(a.error)}</span> : null}
-                {Array.isArray(a.ready) && a.ready.length ? <Chip tone="ok">{t("可领", "Ready")} {a.ready.length}</Chip> : <Chip tone="dim">{t("无可领", "None ready")}</Chip>}
+              <div key={a.uid ?? i}>
+                <div className="flex items-baseline gap-2">
+                  <span className="min-w-0 flex-1 truncate font-semibold">{a.nickname}</span>
+                  {a.error ? <span className="truncate text-xs text-[var(--dim)]">{String(a.error)}</span> : null}
+                  {Array.isArray(a.ready) && a.ready.length ? <Chip tone="ok">{t("可领", "Ready")} {a.ready.length}</Chip> : <Chip tone="dim">{t("无可领", "None ready")}</Chip>}
+                </div>
+                {Array.isArray(a.ready) && a.ready.length ? (
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    {a.ready.map((r: Any, j: number) => (
+                      <Chip key={j} tone="ok">{String(r.title ?? r.name ?? r.code ?? r.id ?? r)}{num(r.credit) > 0 ? ` +${fmt(r.credit)}` : ""}</Chip>
+                    ))}
+                  </div>
+                ) : null}
+                <AllFields data={a} label={t("活动全部字段", "All campaign fields")} />
               </div>
             ))}
           </div>
@@ -1823,13 +2262,30 @@ function ModelsSection({ S, accounts, runOp, isPending, errNote, fetchExtra }: {
   const shown = list.filter((m) => !q || `${m.id} ${m.name}`.toLowerCase().includes(q.toLowerCase()));
   const uid = testUid || accounts[0]?.uid || "";
   const efforts = ["max", "xhigh", "high", "medium", "low", "minimal", "off"];
+  const probes: Any = S.modelProbes?.probes ?? {};
+  const probeRows = Object.entries(probes);
   return (
+    <>
     <Card
       title={t("模型与档位", "Models & Tiers")}
-      sub={t(`共 ${list.length} 个模型${models?.cached ? " · 目录缓存" : ""}`, `${list.length} models${models?.cached ? " · cached catalog" : ""}`)}
-      right={<OpBtn label={t("刷新目录", "Refresh catalog")} onClick={() => void fetchExtra(["modelsFresh"]).then(() => fetchExtra(["models"]))} />}
+      sub={t(`共 ${list.length} 个模型${models?.cached ? " · 目录缓存" : ""}${models?.global_source ? ` · 国际目录 ${models.global_source}` : ""}`, `${list.length} models${models?.cached ? " · cached catalog" : ""}`)}
+      right={<OpBtn label={t("刷新目录", "Refresh catalog")} onClick={() => void fetchExtra(["modelsFresh"]).then(() => fetchExtra(["models", "modelProbes"]))} />}
     >
       {errNote}
+      {Array.isArray(models?.fetch_errors) && models.fetch_errors.length ? (
+        <div className="mb-3 flex flex-col gap-1">
+          {models.fetch_errors.map((e: Any, i: number) => (
+            <p key={i} className="text-[13px] font-semibold text-[var(--bad)]">{String(e)}</p>
+          ))}
+        </div>
+      ) : null}
+      {Array.isArray(models?.busy_errs) && models.busy_errs.length ? (
+        <div className="mb-3 flex flex-col gap-1">
+          {models.busy_errs.map((e: Any, i: number) => (
+            <p key={i} className="text-[13px] font-semibold text-[var(--warn)]">{String(e)}</p>
+          ))}
+        </div>
+      ) : null}
       <div className="mb-3 flex flex-col gap-2">
         <input
           aria-label={t("搜索模型", "Search models")}
@@ -1872,7 +2328,13 @@ function ModelsSection({ S, accounts, runOp, isPending, errNote, fetchExtra }: {
                 {m.supports_images ? <Chip tone="dim">{t("识图", "Vision")}</Chip> : null}
                 {m.supports_tool_call ? <Chip tone="dim">{t("工具调用", "Tool calls")}</Chip> : null}
                 {m.tier ? <Chip tone="dim">{String(m.tier)}</Chip> : null}
+                {m.realm ? <Chip tone="blue">{m.realm === "cn" ? t("国内", "CN") : t("国际", "Global")}</Chip> : null}
+                {Array.isArray(m.efforts) && m.efforts.length ? <Chip tone="dim">{t("档位", "Tiers")} {m.efforts.join("/")}</Chip> : null}
+                {m.default_effort ? <Chip tone="dim">{t("默认档位", "Default tier")} {String(m.default_effort)}</Chip> : null}
+                {m.busy !== undefined ? <Chip tone={m.busy ? "warn" : "ok"}>{m.busy ? t("繁忙", "Busy") : t("空闲", "Idle")}</Chip> : null}
+                {probes[m.id] ? <Chip tone="blue">{t("有探针实测", "Probed")}</Chip> : null}
               </div>
+              <AllFields data={m} />
               {testResult[m.id] ? <p className="mt-1.5 text-[13px] font-semibold">{testResult[m.id]}</p> : null}
               <div className="mt-2.5 flex flex-wrap items-center gap-2">
                 <label className="flex items-center gap-1.5 text-[13px] text-[var(--dim)]">
@@ -1919,6 +2381,25 @@ function ModelsSection({ S, accounts, runOp, isPending, errNote, fetchExtra }: {
         </div>
       )}
     </Card>
+    <Card
+      title={t("模型探针实测", "Model Probes")}
+      sub={S.modelProbes?.exists ? t(`探针文件更新于 ${fmtDate(S.modelProbes.updated_at)} · ${probeRows.length} 个模型`, `Probe file updated ${fmtDate(S.modelProbes.updated_at)} · ${probeRows.length} models`) : t("暂无探针文件，面板不显示实测标注", "No probe file — no measured annotations")}
+      right={<OpBtn label={t("刷新探针", "Refresh probes")} onClick={() => void fetchExtra(["modelProbes"])} />}
+    >
+      {probeRows.length === 0 ? (
+        <Empty text={t("暂无探针数据", "No probe data yet")} />
+      ) : (
+        <div className="flex flex-col gap-2">
+          {probeRows.map(([id, v]) => (
+            <div key={id} className="cell rounded-2xl p-3.5 text-sm">
+              <div className="num truncate font-semibold">{id}</div>
+              <DeepKV data={v} />
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+    </>
   );
 }
 
@@ -1978,6 +2459,7 @@ function ModelRulesSection({ data, accounts, runOp, isPending, errNote }: { data
               </div>
               <div className="num mt-1 text-xs break-all text-[var(--dim)]">{Array.isArray(r.models) ? r.models.join(", ") : ""}</div>
               {r.note ? <p className="mt-1 text-[13px] text-[var(--dim)]">{r.note}</p> : null}
+              <AllFields data={r} />
               <div className="mt-2.5 flex flex-wrap gap-2">
                 <OpBtn label={t("应用到全部账号", "Apply to all")} primary busy={isPending("modelRuleApply", undefined, { code: String(r.id), flag: true })} onClick={() => runOp("modelRuleApply", t(`规则 ${r.name} 应用到全部`, `Apply rule ${r.name} to all`), undefined, { code: String(r.id), list: accounts.map((a) => String(a.uid)), flag: true })} />
                 <OpBtn label={t("从全部账号摘掉", "Remove from all")} busy={isPending("modelRuleApply", undefined, { code: String(r.id), flag: false })} onClick={() => runOp("modelRuleApply", t(`规则 ${r.name} 摘掉`, `Unapply rule ${r.name}`), undefined, { code: String(r.id), list: accounts.map((a) => String(a.uid)), flag: false })} />
@@ -2030,6 +2512,9 @@ function ModelLimitsSection({ data, runOp, isPending, errNote, fetchExtra }: { d
   const totals = view.totals ?? {};
   const presets: Any[] = Array.isArray(view.presets) ? view.presets : [];
   const observe = !!view.policy?.only_observe;
+  const [pvRealm, setPvRealm] = useState("cn");
+  const [pvModel, setPvModel] = useState("");
+  const [preview, setPreview] = useState<Any>(null);
   const downloadExport = (payload: unknown) => {
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -2041,7 +2526,7 @@ function ModelLimitsSection({ data, runOp, isPending, errNote, fetchExtra }: { d
   };
   return (
     <Card
-      title={t("限流映射", "Rate Limits")}
+      title={t("模型限流映射", "Model Rate Limits")}
       sub={t(`策略 ${view.policy?.preset ?? "—"} · 共 ${num(totals.models)} 个模型${observe ? " · 仅观察" : ""}`, `Policy ${view.policy?.preset ?? "—"} · ${num(totals.models)} models${observe ? " · observe only" : ""}`)}
       right={<OpBtn label={t("重算", "Recalculate")} onClick={() => void fetchExtra(["modelLimitsFresh"]).then(() => fetchExtra(["modelLimits"]))} />}
     >
@@ -2086,6 +2571,33 @@ function ModelLimitsSection({ data, runOp, isPending, errNote, fetchExtra }: { d
             <OpBtn label={t("导出策略", "Export policy")} busy={isPending("modelLimitsExport")} onClick={() => runOp("modelLimitsExport", t("导出限流策略", "Export rate-limit policy"), undefined, { value: "json", onData: downloadExport })} />
             <OpBtn label={t("重置策略", "Reset policy")} danger busy={isPending("modelLimitsReset")} onClick={() => runOp("modelLimitsReset", t("重置限流策略", "Reset rate-limit policy"), undefined, { confirm: t("重置为默认限流策略，现有自定义额度会被清掉，确认？", "Reset to the default rate-limit policy and drop custom quotas?") })} />
           </div>
+          <div className="cell mb-3 rounded-2xl p-3.5">
+            <div className="mb-2 text-[13px] font-semibold text-[var(--dim)]">{t("限流预览（不落盘，按当前策略推算）", "Rate-limit preview (dry run)")}</div>
+            <div className="flex flex-wrap gap-2">
+              <select aria-label={t("预览域", "Preview realm")} value={pvRealm} onChange={(e) => setPvRealm(e.target.value)} className="rounded-full bg-[var(--surface)] px-3 py-2 text-sm outline-none">
+                <option value="cn">{t("国内", "CN")}</option>
+                <option value="global">{t("国际", "Global")}</option>
+              </select>
+              <input aria-label={t("预览模型", "Preview model")} value={pvModel} onChange={(e) => setPvModel(e.target.value)} placeholder={t("模型名（空=默认项）", "Model name (empty = default)")} className="num min-w-0 flex-1 rounded-full bg-[var(--surface)] px-3.5 py-2 text-sm outline-none placeholder:text-[var(--dim)]" />
+              <OpBtn
+                label={t("预览", "Preview")}
+                primary
+                busy={isPending("modelLimitsPreview", undefined, { value: pvRealm, value2: pvModel.trim() })}
+                onClick={() => runOp("modelLimitsPreview", t("限流预览", "Rate-limit preview"), undefined, { value: pvRealm, value2: pvModel.trim(), onData: (d) => setPreview((d as Any)?.preview ?? d) })}
+              />
+            </div>
+            {preview ? (
+              <div className="mt-2">
+                {Array.isArray(preview.rationale) && preview.rationale.length ? (
+                  <div className="mb-1.5 flex flex-col gap-0.5 text-[13px]">
+                    {preview.rationale.map((r: Any, i: number) => <p key={i}>{String(r)}</p>)}
+                  </div>
+                ) : null}
+                <DeepKV data={preview} />
+              </div>
+            ) : null}
+          </div>
+          {view.policy ? <div className="mb-3"><AllFields data={view.policy} label={t("当前策略全部字段", "Full current policy")} /></div> : null}
           <div className="flex flex-col gap-2">
             {rows.map((r, i) => {
               const used = num(r.pool?.used_tokens) || num(r.usage?.tokens);
@@ -2105,6 +2617,7 @@ function ModelLimitsSection({ data, runOp, isPending, errNote, fetchExtra }: { d
                       <div className="num mt-1 text-xs text-[var(--dim)]">{t("池用量", "Pool usage")} {fmtK(used)} / {fmtK(quota)} tokens ({fmt1((used / quota) * 100)}%)</div>
                     </>
                   ) : null}
+                  <AllFields data={r} />
                 </div>
               );
             })}
@@ -2151,12 +2664,14 @@ function QuotascanSection({ data, accounts, runOp, isPending, errNote }: { data:
                     {num(r.fails) > 0 ? ` · ${t("连败", "fails")} ${num(r.fails)}` : ""}
                     {r.last_reset_at ? ` · ${t("重置", "reset")} ${fmtDate(r.last_reset_at)}` : ""}
                   </div>
+                  <AllFields data={r} />
                 </div>
               ))}
             </div>
           ) : (
             <Empty text={t("暂无扫描结果", "No scan results yet")} />
           )}
+          <AllFields data={Object.fromEntries(Object.entries(data).filter(([k]) => k !== "rows"))} label={t("扫描配置全部字段", "Full scan config")} />
         </>
       )}
     </Card>
@@ -2243,6 +2758,7 @@ function ProxiesSection({ data, accounts, runOp, isPending, errNote }: { data: A
                 </div>
                 <div className="num mt-0.5 truncate text-xs text-[var(--dim)]">{p.url ?? p.address ?? ""}{num(p.bound_count) > 0 ? ` · ${t(`绑定 ${num(p.bound_count)} 个账号`, `${num(p.bound_count)} accounts bound`)}` : ""}</div>
                 {p.last_error ? <div className="mt-0.5 truncate text-xs text-[var(--bad)]">{String(p.last_error)}</div> : null}
+                <AllFields data={p} />
                 <div className="mt-2 flex flex-wrap gap-2">
                   <OpBtn label={t("检测", "Check")} ariaLabel={t(`检测代理 ${p.name ?? p.id}`, `Check proxy ${p.name ?? p.id}`)} busy={isPending("proxyCheckOne", undefined, { code: String(p.id) })} onClick={() => runOp("proxyCheckOne", t(`检测代理 ${p.name ?? p.id}`, `Check proxy ${p.name ?? p.id}`), undefined, { code: String(p.id) })} />
                   <OpBtn
@@ -2328,6 +2844,13 @@ function LogsSection({ S, runOp, isPending, errNote, fetchExtra }: { S: Any; run
     .slice(0, 120);
   const errRows: Any[] = Array.isArray(S.errorSummary?.rows) ? S.errorSummary.rows : Array.isArray(S.errorSummary?.errors) ? S.errorSummary.errors : [];
   const metrics = S.requestMetrics;
+  const reqEntries: Any[] = Array.isArray(S.requestLogs?.entries) ? S.requestLogs.entries : [];
+  const [rq, setRq] = useState("");
+  const [outcome, setOutcome] = useState("");
+  const outcomes = [...new Set(reqEntries.map((e) => String(e.outcome ?? "")).filter(Boolean))];
+  const shownReq = reqEntries
+    .filter((e) => (!outcome || e.outcome === outcome) && (!rq || `${e.account} ${e.model} ${e.model_eff} ${e.path} ${e.client_ip} ${e.outcome}`.toLowerCase().includes(rq.toLowerCase())))
+    .slice(0, 60);
   const exportLogs = () => {
     const text = entries.map((e) => `${e.ts ?? ""} [${e.ch ?? ""}] ${e.text ?? ""}`).join("\n");
     const blob = new Blob([text], { type: "text/plain" });
@@ -2378,6 +2901,51 @@ function LogsSection({ S, runOp, isPending, errNote, fetchExtra }: { S: Any; run
           </div>
         )}
       </Card>
+      <Card
+        title={t("请求记录", "Request Logs")}
+        sub={t(`归档最近 ${reqEntries.length} 条（上限 ${num(S.requestLogs?.limit) || 200}）`, `Latest ${reqEntries.length} archived requests`)}
+        right={<OpBtn label={t("刷新请求记录", "Refresh request logs")} onClick={() => void fetchExtra(["requestLogs"])} />}
+      >
+        <div className="mb-3 flex gap-2">
+          <input
+            aria-label={t("搜索请求记录", "Search request logs")}
+            value={rq}
+            onChange={(e) => setRq(e.target.value)}
+            placeholder={t("搜索账号 / 模型 / 路径 / IP", "Search account / model / path / IP")}
+            className="cell min-w-0 flex-1 rounded-full px-4 py-2.5 text-sm outline-none placeholder:text-[var(--dim)]"
+          />
+          <select aria-label={t("请求结果", "Request outcome")} value={outcome} onChange={(e) => setOutcome(e.target.value)} className="cell shrink-0 rounded-full px-3 py-2.5 text-sm outline-none">
+            <option value="">{t("全部结果", "All outcomes")}</option>
+            {outcomes.map((o) => <option key={o} value={o}>{o}</option>)}
+          </select>
+        </div>
+        {shownReq.length === 0 ? (
+          <Empty text={t("暂无请求记录（归档可能未开启）", "No request records (archive may be off)")} />
+        ) : (
+          <div className="flex flex-col gap-2">
+            {shownReq.map((e, i) => (
+              <div key={e.request_id ?? i} className="cell rounded-2xl p-3 text-sm">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <span className="num shrink-0 text-xs text-[var(--dim)]">{fmtDate(e.time)}</span>
+                  <span className="min-w-0 flex-1 truncate font-semibold">{e.model_eff && e.model_eff !== e.model ? `${e.model} → ${e.model_eff}` : (e.model ?? e.path ?? "—")}</span>
+                  <span className="shrink-0 text-[13px] font-semibold" style={{ color: e.ok ? "var(--ok)" : "var(--bad)" }}>{num(e.status) || ""} {String(e.outcome ?? "")}</span>
+                </div>
+                <div className="num mt-1 text-xs break-all text-[var(--dim)]">
+                  {e.account ? `${e.account} · ` : ""}{e.realm ? `${e.realm} · ` : ""}{e.path ?? ""}
+                  {num(e.duration_ms) > 0 ? ` · ${fmt(e.duration_ms)}ms` : ""}
+                  {num(e.ttfb_ms) > 0 ? ` · TTFB ${fmt(e.ttfb_ms)}ms` : ""}
+                  {num(e.total_tokens) > 0 ? ` · ${fmtK(e.total_tokens)} tok` : ""}
+                  {e.credit_known ? ` · ${fmt1(e.credit)} ${t("分", "cr")}` : ""}
+                  {num(e.attempts) > 1 ? ` · ${t("尝试", "attempts")} ${num(e.attempts)}` : ""}
+                  {e.finish_reason ? ` · ${e.finish_reason}` : ""}
+                  {e.client_ip ? ` · ${e.client_ip}` : ""}
+                </div>
+                <AllFields data={e} />
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
       {errRows.length ? (
         <Card
           title={t("错误汇总", "Error summary")}
@@ -2402,29 +2970,119 @@ function LogsSection({ S, runOp, isPending, errNote, fetchExtra }: { S: Any; run
       ) : null}
       {metrics ? (
         <Card title={t("请求指标", "Request metrics")} right={<OpBtn label={t("刷新指标", "Refresh metrics")} onClick={() => void fetchExtra(["requestMetrics", "errorSummary"])} />}>
-          <KV
-            rows={Object.entries(metrics)
-              .filter(([, v]) => typeof v === "number" || typeof v === "string" || typeof v === "boolean")
-              .slice(0, 12)
-              .map(([k, v]) => [k, typeof v === "number" ? fmt1(v) : String(v)] as [string, ReactNode])}
-          />
+          <DeepKV data={metrics} />
         </Card>
       ) : null}
     </>
   );
 }
 
-function ServiceSection({ S, runOp, isPending, fetchExtra }: { S: Any; runOp: RunOp; isPending: IsPending; fetchExtra: (names: string[]) => Promise<void> }) {
-  const ov = S.overview ?? {};
-  const upd = S.update ?? ov.update ?? {};
+function AgentsSection({ S, errNote, fetchExtra }: { S: Any; errNote: ReactNode; fetchExtra: (names: string[], opts?: { agentClient?: string; agentModel?: string }) => Promise<void> }) {
   const clients: Any[] = Array.isArray(S.agents?.clients) ? S.agents.clients : [];
-  const cfg: Any = S.config?.config ?? {};
-  const schedule = cfg.schedule ?? {};
-  const [probe, setProbe] = useState<string>("");
+  const result: Any = S.agentClient?.result ?? null;
+  const [sel, setSel] = useState("");
+  const [model, setModel] = useState("");
+  const [loading, setLoading] = useState(false);
+  const pick = (id: string) => {
+    setSel(id);
+    setLoading(true);
+    void fetchExtra(["agentClient"], { agentClient: id, agentModel: model.trim() || undefined }).finally(() => setLoading(false));
+  };
   return (
     <>
       <Card
-        title={t("服务状态", "Service")}
+        title={t("客户端接入", "Client Setup")}
+        sub={t("选一个客户端，生成可直接粘贴的接入片段", "Pick a client to generate a paste-ready setup snippet")}
+        right={<OpBtn label={t("刷新清单", "Refresh list")} onClick={() => void fetchExtra(["agents"])} />}
+      >
+        {errNote}
+        <div className="mb-3 flex gap-2">
+          <input
+            aria-label={t("默认模型（可选）", "Default model (optional)")}
+            value={model}
+            onChange={(e) => setModel(e.target.value)}
+            placeholder={t("默认模型（可选，留空沿用客户端现有选择）", "Default model (optional)")}
+            className="cell num min-w-0 flex-1 rounded-full px-4 py-2.5 text-sm outline-none placeholder:text-[var(--dim)]"
+          />
+          {sel ? <OpBtn label={t("重新生成", "Regenerate")} primary onClick={() => pick(sel)} /> : null}
+        </div>
+        {clients.length === 0 ? (
+          <Empty text={t("暂无客户端清单，点刷新清单拉取", "No client list yet — tap Refresh list")} />
+        ) : (
+          <div className="flex flex-col gap-2">
+            {clients.map((c, i) => (
+              <button
+                key={c.id ?? i}
+                type="button"
+                aria-label={t(`生成 ${c.label ?? c.id} 接入片段`, `Generate setup for ${c.label ?? c.id}`)}
+                aria-pressed={sel === c.id}
+                onClick={() => pick(String(c.id))}
+                className="cell rounded-2xl p-3.5 text-left transition active:scale-[.99]"
+                style={sel === c.id ? { outline: "2px solid var(--accent)", outlineOffset: -2 } : undefined}
+              >
+                <span className="flex items-center gap-2">
+                  <span className="flex-1 font-semibold">{c.label ?? c.id}</span>
+                  {c.protocol ? <Chip tone="blue">{String(c.protocol)}</Chip> : null}
+                  {sel === c.id ? <span className="text-[13px] font-semibold text-[var(--accent)]">{loading ? t("生成中…", "Generating…") : t("已选中", "Selected")}</span> : null}
+                </span>
+                {c.desc ? <span className="mt-0.5 block text-[13px] text-[var(--dim)]">{c.desc}</span> : null}
+              </button>
+            ))}
+          </div>
+        )}
+      </Card>
+      {result ? (
+        <Card
+          title={t(`${result.label ?? result.client} 接入片段`, `${result.label ?? result.client} setup`)}
+          sub={result.key_included ? t("片段含网关密钥，粘贴后请勿外传", "Snippet includes the gateway key — do not share it") : t("片段不含密钥", "Snippet has no key included")}
+        >
+          <KV
+            rows={[
+              [t("协议", "Protocol"), String(result.protocol ?? "—")],
+              [t("网关地址", "Base URL"), String(result.base_url ?? "—")],
+              [t("根地址", "Root URL"), String(result.root_url ?? "—")],
+              ["V1 地址", String(result.v1_url ?? "—")],
+            ]}
+          />
+          {Array.isArray(result.notes) && result.notes.length ? (
+            <div className="mt-3 flex flex-col gap-1 text-[13px] text-[var(--dim)]">
+              {result.notes.map((n: Any, i: number) => <p key={i}>{String(n)}</p>)}
+            </div>
+          ) : null}
+          <div className="mt-3 flex flex-col gap-3">
+            {(Array.isArray(result.files) ? result.files : []).map((f: Any, i: number) => (
+              <div key={i} className="cell rounded-2xl p-3.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="num min-w-0 flex-1 truncate text-[13px] font-semibold">{String(f.path)}</span>
+                  {f.format ? <Chip tone="dim">{String(f.format)}</Chip> : null}
+                  {f.mode ? <Chip tone="dim">{String(f.mode)}</Chip> : null}
+                  <CopyBtn text={String(f.content ?? "")} label={t("复制片段", "Copy snippet")} />
+                </div>
+                <pre className="num mt-2 overflow-x-auto text-xs leading-relaxed whitespace-pre-wrap break-all">{String(f.content ?? "")}</pre>
+              </div>
+            ))}
+          </div>
+        </Card>
+      ) : (
+        <Card title={t("接入片段", "Setup snippet")}>
+          <Empty text={loading ? t("生成中…", "Generating…") : t("点上面任意客户端生成片段", "Tap a client above to generate its snippet")} />
+        </Card>
+      )}
+    </>
+  );
+}
+
+function ConfigSection({ S, runOp, isPending, errNote, fetchExtra }: { S: Any; runOp: RunOp; isPending: IsPending; errNote: ReactNode; fetchExtra: (names: string[]) => Promise<void> }) {
+  const ov = S.overview ?? {};
+  const upd = S.update ?? ov.update ?? {};
+  const cfg: Any = S.config?.config ?? {};
+  const schedule = cfg.schedule ?? {};
+  const [probe, setProbe] = useState<string>("");
+  const groups = Object.entries(cfg);
+  return (
+    <>
+      <Card
+        title={t("服务与版本", "Service & Version")}
         sub={t("版本、运行与更新", "Version, uptime & updates")}
         right={
           <div className="flex shrink-0 flex-wrap justify-end gap-2">
@@ -2453,6 +3111,7 @@ function ServiceSection({ S, runOp, isPending, fetchExtra }: { S: Any; runOp: Ru
           </div>
         }
       >
+        {errNote}
         <KV
           rows={[
             [t("当前版本", "Current version"), String(upd.current_version ?? ov.version ?? "—")],
@@ -2461,9 +3120,12 @@ function ServiceSection({ S, runOp, isPending, fetchExtra }: { S: Any; runOp: Ru
             [t("已运行", "Uptime"), fmtDur(ov.uptime_sec)],
             [t("账号", "Accounts"), t(`${num(ov.healthy)} 健康 / ${num(ov.total)} 总 · 冷却 ${num(ov.cooling)} · 禁用 ${num(ov.disabled)} · 暂停 ${num(ov.paused)}`, `${num(ov.healthy)} healthy / ${num(ov.total)} total · ${num(ov.cooling)} cooling · ${num(ov.disabled)} disabled · ${num(ov.paused)} paused`)],
             [t("余额刷新间隔", "Balance refresh interval"), ov.balance_refresh_sec ? t(`${num(ov.balance_refresh_sec)} 秒`, `${num(ov.balance_refresh_sec)}s`) : "—"],
+            [t("轮询间隔", "Poll interval"), ov.poll_interval_sec ? t(`${num(ov.poll_interval_sec)} 秒`, `${num(ov.poll_interval_sec)}s`) : "—"],
             ["Redis", String(ov.redis_mode ?? "—")],
             [t("粘性会话", "Sticky sessions"), fmt(ov.sticky_sessions)],
+            [t("需要鉴权", "Auth required"), ov.auth_required ? t("是", "Yes") : t("否", "No")],
             [t("监听", "Listen"), String(cfg.listen ?? "—")],
+            [t("配置文件", "Config file"), String(S.config?.path ?? "—")],
             [t("上次检查更新", "Last update check"), fmtDate(upd.checked_at)],
           ]}
         />
@@ -2473,7 +3135,9 @@ function ServiceSection({ S, runOp, isPending, fetchExtra }: { S: Any; runOp: Ru
             {t("查看 Release", "View release")}
           </a>
         ) : null}
+        <AllFields data={upd} label={t("更新全部字段", "All update fields")} />
       </Card>
+      <DeviceTokenCard dt={S.deviceToken} runOp={runOp} isPending={isPending} />
       <Card title={t("定时任务", "Scheduled Tasks")} sub={t("面板自动执行的计划（改计划请回原面板配置页）", "What the panel runs automatically (edit in the original panel)")}>
         <KV
           rows={[
@@ -2484,40 +3148,30 @@ function ServiceSection({ S, runOp, isPending, fetchExtra }: { S: Any; runOp: Ru
             [t("成长任务", "Growth tasks"), t(`${(schedule.growth_hours ?? []).join("、") || "—"} 点`, `${(schedule.growth_hours ?? []).map((h: Any) => `${h}:00`).join(", ") || "—"}`)],
           ]}
         />
+        <AllFields data={schedule} label={t("计划全部字段", "All schedule fields")} />
       </Card>
-      {clients.length ? (
-        <Card title={t("客户端接入", "Client Setup")} sub={t("把这些客户端指向本网关即可", "Point these clients at this gateway")}>
+      <Card
+        title={t("配置", "Config")}
+        sub={t("全部字段分组展开，敏感项已打码；保存不开放，回传脱敏配置会覆盖密钥，改配置请回原面板", "All fields grouped, secrets masked; saving stays in the original panel so masked values never overwrite keys")}
+        right={<OpBtn label={t("刷新配置", "Refresh config")} onClick={() => void fetchExtra(["config", "deviceToken"])} />}
+      >
+        {S.config?.api_key_env_managed ? <p className="mb-2 text-[13px] font-semibold text-[var(--warn)]">{t("API Key 由环境变量托管", "API key is managed by environment variable")}</p> : null}
+        {Array.isArray(S.config?.environment_managed_fields) && S.config.environment_managed_fields.length ? (
+          <p className="num mb-2 text-[13px] text-[var(--dim)]">{t("环境变量托管字段", "Env-managed fields")}: {S.config.environment_managed_fields.join(", ")}</p>
+        ) : null}
+        {groups.length === 0 ? (
+          <Empty text={t("暂无配置数据，点刷新配置拉取", "No config data yet — tap Refresh config")} />
+        ) : (
           <div className="flex flex-col gap-2">
-            {clients.map((c, i) => (
-              <div key={c.id ?? i} className="cell rounded-2xl p-3.5">
-                <div className="flex items-center gap-2">
-                  <span className="flex-1 font-semibold">{c.label ?? c.id}</span>
-                  {c.protocol ? <Chip tone="blue">{String(c.protocol)}</Chip> : null}
-                </div>
-                {c.desc ? <p className="mt-0.5 text-[13px] text-[var(--dim)]">{c.desc}</p> : null}
-                {c.snippet ? <pre className="mt-1.5 overflow-x-auto text-xs whitespace-pre-wrap text-[var(--dim)]">{String(c.snippet).slice(0, 500)}</pre> : null}
+            {groups.map(([k, v]) => (
+              <div key={k} className="cell rounded-2xl p-3.5">
+                <div className="num mb-1 text-[15px] font-semibold">{k}</div>
+                <DeepKV data={v} />
               </div>
             ))}
           </div>
-        </Card>
-      ) : null}
-      <Card
-        title={t("配置概览", "Config Overview")}
-        sub={t("敏感项已打码，改配置请回原面板（回传脱敏配置会覆盖密钥）", "Secrets are masked — edit config in the original panel")}
-        right={<OpBtn label={t("刷新配置", "Refresh config")} onClick={() => void fetchExtra(["config", "agents"])} />}
-      >
-        <KV
-          rows={Object.entries(cfg)
-            .filter(([k]) => k !== "api_key")
-            .map(([k, v]) => [
-              k,
-              v && typeof v === "object"
-                ? Array.isArray(v)
-                  ? t(`${v.length} 项`, `${v.length} items`)
-                  : t(`${Object.keys(v as Any).length} 项`, `${Object.keys(v as Any).length} items`)
-                : String(v),
-            ] as [string, ReactNode])}
-        />
+        )}
+        <p className="mt-3 text-[13px] text-[var(--dim)]">{t("登录、导入、导出、添加 API Key 与配置保存涉及凭证进出，不在本面板开放，请回原面板操作。", "Login, import, export, adding API keys and saving config move credentials and stay in the original panel.")}</p>
       </Card>
     </>
   );

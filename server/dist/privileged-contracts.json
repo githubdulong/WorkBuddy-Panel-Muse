@@ -1,0 +1,204 @@
+{
+  "format": "hatch-space-privileged-contracts-v1",
+  "contracts": [
+    {
+      "name": "panelBatch",
+      "request_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "base": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "key": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "useProxy": {
+            "type": "boolean"
+          },
+          "items": {
+            "minItems": 1,
+            "maxItems": 32,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 40
+                },
+                "path": {
+                  "type": "string",
+                  "maxLength": 400
+                }
+              },
+              "required": [
+                "name",
+                "path"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "concurrency": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32
+          },
+          "deadlineMs": {
+            "type": "integer",
+            "minimum": 5000,
+            "maximum": 60000
+          }
+        },
+        "required": [
+          "base",
+          "key",
+          "useProxy",
+          "items",
+          "concurrency",
+          "deadlineMs"
+        ],
+        "additionalProperties": false
+      },
+      "response_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "status": {
+                  "type": "number"
+                },
+                "error": {
+                  "type": "string"
+                },
+                "network": {
+                  "type": "boolean"
+                },
+                "timedOut": {
+                  "type": "boolean"
+                },
+                "attempts": {
+                  "type": "number"
+                },
+                "data": {}
+              },
+              "required": [
+                "name",
+                "ok",
+                "status",
+                "error",
+                "network",
+                "timedOut",
+                "attempts",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "additionalProperties": false
+      },
+      "capabilities": [],
+      "timeout_ms": 70000,
+      "contract_hash": "c36fc1543a96e05043351e2190fc365862d09d296b7cd82c6f8134604cbf1f2c"
+    },
+    {
+      "name": "panelFetch",
+      "request_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "maxLength": 600
+          },
+          "method": {
+            "type": "string",
+            "maxLength": 10
+          },
+          "key": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "bodyJson": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 12000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "useProxy": {
+            "type": "boolean"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 150000
+          }
+        },
+        "required": [
+          "url",
+          "method",
+          "key",
+          "bodyJson",
+          "useProxy",
+          "timeoutMs"
+        ],
+        "additionalProperties": false
+      },
+      "response_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "number"
+          },
+          "error": {
+            "type": "string"
+          },
+          "network": {
+            "type": "boolean"
+          },
+          "timedOut": {
+            "type": "boolean"
+          },
+          "data": {}
+        },
+        "required": [
+          "ok",
+          "status",
+          "error",
+          "network",
+          "timedOut",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "capabilities": [],
+      "timeout_ms": 160000,
+      "contract_hash": "2b60aeda2025899a242c15ce0f4d0c301ba1548f2e98dd4e99090a02adb5ba2f"
+    }
+  ]
+}

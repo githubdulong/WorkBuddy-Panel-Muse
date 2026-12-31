@@ -16,7 +16,7 @@ export const contracts = definePrivilegedContracts({
       url: z.string().max(600),
       method: z.string().max(10),
       key: z.string().max(300),
-      bodyJson: z.string().max(2000).nullable(),
+      bodyJson: z.string().max(12000).nullable(),
       useProxy: z.boolean(),
       timeoutMs: z.number().int().min(1000).max(150000),
     }),
@@ -36,10 +36,10 @@ export const contracts = definePrivilegedContracts({
       key: z.string().max(300),
       useProxy: z.boolean(),
       items: z
-        .array(z.object({ name: z.string().max(40), path: z.string().max(120) }))
+        .array(z.object({ name: z.string().max(40), path: z.string().max(400) }))
         .min(1)
-        .max(24),
-      concurrency: z.number().int().min(1).max(24),
+        .max(32),
+      concurrency: z.number().int().min(1).max(32),
       deadlineMs: z.number().int().min(5000).max(60000),
     }),
     response: z.object({

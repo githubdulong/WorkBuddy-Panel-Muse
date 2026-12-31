@@ -15,6 +15,8 @@ const ENDPOINTS: Record<string, string> = {
   balhist: "balance_history?days=7",
   tasks: "tasks/live",
   tasksQueue: "tasks/queue",
+  tasksJobs: "tasks/jobs",
+  tasksHistory: "tasks?limit=100",
   campaign: "campaign",
   vouchers: "school/vouchers",
   models: "models",
@@ -26,6 +28,11 @@ const ENDPOINTS: Record<string, string> = {
   quotascan: "quotascan",
   proxies: "proxies",
   logs: "logs",
+  requestLogs: "request_logs?limit=200",
+  conversations: "usage/conversations?limit=50",
+  deviceToken: "device_token",
+  transferBackups: "accounts/transfer/backups",
+  agentClient: "agent_config",
   errorSummary: "error_summary",
   requestMetrics: "request_metrics?recent=0",
   cacheStats: "cache_stats",
@@ -89,6 +96,10 @@ const OPS: Record<string, (a: OpArgs) => { path: string; method: string; body?: 
   proxyImport: (a) => ({ path: "proxies", method: "POST", body: { lines: a.text }, timeoutMs: 60000 }),
   proxyWarp: () => ({ path: "proxies/warp", method: "POST", timeoutMs: 90000 }),
   proxyHealth: (a) => ({ path: "proxies/health", method: "PUT", body: { url: a.value, interval_seconds: a.num, timeout_seconds: a.num2, failure_threshold: a.num3, success_threshold: a.list.length ? Number(a.list[0]) || 1 : 1, max_bindings_per_proxy: 0, rebind_minutes: 0 } }),
+  modelToggle: (a) => ({ path: acc(a, "model_toggle"), method: "POST", body: { model: a.value, off: a.flag, note: a.text } }),
+  modelLimitsPreview: (a) => ({ path: "model_limits/preview", method: "POST", body: { realm: a.value, model: a.value2 } }),
+  deviceTokenRefresh: () => ({ path: "device_token/refresh", method: "POST" }),
+  transferRollback: (a) => ({ path: "accounts/transfer/rollback", method: "POST", body: { backup_id: a.code }, timeoutMs: 60000 }),
   accountProxy: (a) => ({ path: acc(a, "proxy"), method: "PUT", body: { mode: a.value || "direct", proxy_id: a.code, region: a.value2 } }),
   realmProxy: (a) => ({ path: `proxies/realm/${a.code === "global" ? "global" : "cn"}`, method: "PUT", body: { mode: a.value || "direct", proxy_id: a.value2 } }),
   errorAck: (a) => ({ path: "error_ack", method: "POST", body: { action: a.value || "ack", keys: a.list } }),
@@ -194,6 +205,8 @@ function redact(value: unknown): unknown {
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      // request_logs 的 context 是提示词正文（归档开启时），不下发到界面。
+      if (k === "context") continue;
       out[k] = SENSITIVE.test(k) && typeof v === "string" && v ? "••••••" : redact(v);
     }
     return out;
@@ -219,9 +232,11 @@ export const Actions = {
     privileged: [contracts.panelBatch],
     request: z.object({
       ...creds,
-      only: z.array(z.string().max(40)).max(24).optional(),
+      only: z.array(z.string().max(40)).max(32).optional(),
       usageHours: z.number().int().min(1).max(1440).optional(),
       balhistDays: z.number().int().min(1).max(30).optional(),
+      agentClient: z.string().trim().max(40).optional(),
+      agentModel: z.string().trim().max(120).optional(),
     }),
     response: z.object({
       ok: z.boolean(),
@@ -261,7 +276,9 @@ export const Actions = {
                 ? `usage?hours=${args.usageHours}`
                 : name === "balhist" && args.balhistDays
                   ? `balance_history?days=${args.balhistDays}`
-                  : (ENDPOINTS[name] ?? name),
+                  : name === "agentClient" && args.agentClient
+                    ? `agent_config?client=${encodeURIComponent(args.agentClient)}&base_url=${encodeURIComponent(base)}${args.agentModel ? `&model=${encodeURIComponent(args.agentModel)}` : ""}`
+                    : (ENDPOINTS[name] ?? name),
           })),
           concurrency: names.length,
           deadlineMs: TOTAL_BUDGET_MS,
@@ -270,9 +287,13 @@ export const Actions = {
         for (const r of results) {
           if (r.ok) {
             let data = redact(r.data);
-            if (r.name === "logs" && data && typeof data === "object") {
+            if (data && typeof data === "object") {
               const d = data as Record<string, unknown>;
-              if (Array.isArray(d.entries)) d.entries = d.entries.slice(-200);
+              if (r.name === "logs" && Array.isArray(d.entries)) d.entries = d.entries.slice(-200);
+              if (r.name === "requestLogs" && Array.isArray(d.entries)) d.entries = d.entries.slice(0, 200);
+              if (r.name === "tasksHistory" && Array.isArray(d.items)) d.items = d.items.slice(0, 100);
+              if (r.name === "conversations" && Array.isArray(d.conversations)) d.conversations = d.conversations.slice(0, 50);
+              if (r.name === "creditHistory" && Array.isArray(d.entries)) d.entries = d.entries.slice(0, 100);
             }
             sections[r.name] = data;
             delete sectionErrors[r.name];
@@ -360,6 +381,10 @@ export const Actions = {
         else if (d.restarting === true) message = "更新已安装，面板正在重启";
         else if (typeof d.changed === "number") message = `已变更 ${d.changed} 个账号`;
         else if (Array.isArray(d.released)) message = d.released.length ? `已释放 ${d.released.length} 个账号` : "没有被连坐暂停的账号";
+        else if (typeof d.restored === "number" || typeof d.removed === "number") message = `回滚完成：还原 ${Number(d.restored ?? 0)} 个，移除 ${Number(d.removed ?? 0)} 个${d.warning ? `（${String(d.warning)}）` : ""}`;
+        else if (typeof d.off === "boolean" && typeof d.model === "string") message = d.off ? `已关闭该账号的 ${d.model}` : `已恢复该账号的 ${d.model}`;
+        else if (d.preview && typeof d.preview === "object") message = "限流预览已生成";
+        else if (typeof d.mode === "string" && typeof d.ready === "boolean") message = d.ready ? "设备令牌已就绪" : "设备令牌未就绪";
         else if (Array.isArray(d.results)) {
           const okN = d.results.filter((x) => x && typeof x === "object" && (x as Record<string, unknown>).status === "added").length;
           message = `导入完成：新增 ${okN} / 共 ${d.results.length} 条`;

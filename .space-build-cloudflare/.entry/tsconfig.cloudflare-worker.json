@@ -1,0 +1,31 @@
+{
+  "extends": "../../../../../../../opt/hatch/skills/spaces/ts-runtime/cloudflare/tsconfig.worker.base.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "ignoreDeprecations": "5.0",
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "paths": {
+      "@hatch/space-sdk": [
+        "../../../../../../../opt/hatch/skills/spaces/ts-runtime/cloudflare/src/sdk.ts"
+      ],
+      "zod": [
+        "../../node_modules/zod"
+      ],
+      "drizzle-orm": [
+        "../../node_modules/drizzle-orm"
+      ],
+      "drizzle-orm/*": [
+        "../../node_modules/drizzle-orm/*"
+      ],
+      "@space/privileged": [
+        "../../server/.generated/privileged.contract.ts"
+      ]
+    }
+  },
+  "include": [
+    "./entry.ts",
+    "../../server/src/**/*.d.ts",
+    "../../../../../../../opt/hatch/skills/spaces/ts-runtime/cloudflare/src/**/*.ts"
+  ]
+}

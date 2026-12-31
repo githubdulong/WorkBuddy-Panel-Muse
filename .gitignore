@@ -1,6 +1,0 @@
-node_modules/
-dist/
-app.db*
-*.tsbuildinfo
-.space-build*/
-audits/

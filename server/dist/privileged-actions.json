@@ -1,0 +1,1 @@
+[{"name":"fetchPanel","description":"用用户填写的面板地址与密码拉取 WorkBuddy 面板板块数据（可只拉指定板块，不落库）。","check":"none","admits":[]},{"name":"panelAction","description":"对 WorkBuddy 面板执行白名单操作（签到、刷新余额、任务、扫描、检查更新等）。","check":"none","admits":[]}]
