@@ -497,9 +497,13 @@ export function App() {
     toastTimer.current = window.setTimeout(() => setToast(null), 3600);
   };
 
-  // 快速路径：核心（overview+波浪+版本）一条连接流水线一次拉完
-  // 立刻渲染，其余板块后台一次补齐。零重试、零等待——旧版三层
-  // 重试叠加是刷新几十秒的来源。
+  // 快速路径：核心只拉 overview，一到就判定已连接并渲染账号池；
+  // 波浪（balhist 响应体大、隧道慢时能拖几十秒）和其余板块后台
+  // 分批补齐、逐批合并，不再让慢板块堵住连接状态。
+  // 客户端等待上限必须大于服务端批次预算（58 秒），否则服务端
+  // 好不容易回来的部分结果会被客户端先放弃，永远显示未连接
+  // （2027-01-01 实测：overview 22 秒、balhist 28~66 秒，
+  // 旧版客户端 20 秒放弃、服务端 30 秒才回，就是这次故障）。
   const fetchStage = async (only: string[], timeoutMs: number) => {
     return Promise.race([
       api.fetchPanel({ base, key, only }),
@@ -510,7 +514,7 @@ export function App() {
   };
   const panel = useQuery({
     queryKey: ["panel", base, key],
-    queryFn: () => fetchStage(["overview", "balhist", "update"], 20000),
+    queryFn: () => fetchStage(["overview"], 68000),
     enabled: !!base && !!key && !showCreds,
     staleTime: 0,
     retry: false,
@@ -543,9 +547,25 @@ export function App() {
     void (async () => {
       setFilling(true);
       try {
-        const rest = ["usage", "packages", "tasks", "models", "modelRules", "modelLimits", "quotascan", "proxies", "config", "agents", "logs"];
-        const r = await fetchStage(rest, 30000).catch(() => null);
-        if (!cancelled && r?.ok) merge(r);
+        // 分批补齐、逐批合并：慢批次（如 balhist 大响应体）只拖
+        // 自己，不堵其他板块；两批并发，隧道慢时也能渐进出数据。
+        const chunks: string[][] = [
+          ["update"],
+          ["balhist"],
+          ["usage", "packages", "tasks"],
+          ["models", "modelRules", "modelLimits"],
+          ["quotascan", "proxies", "config", "agents"],
+          ["logs"],
+        ];
+        let next = 0;
+        const worker = async () => {
+          while (!cancelled && next < chunks.length) {
+            const chunk = chunks[next++] ?? [];
+            const r = await fetchStage(chunk, 68000).catch(() => null);
+            if (!cancelled && r) merge(r);
+          }
+        };
+        await Promise.all([worker(), worker()]);
       } finally {
         if (!cancelled) setFilling(false);
       }
@@ -575,6 +595,32 @@ export function App() {
   useEffect(() => {
     if (data && !data.ok && data.errorKind === "auth") setShowCreds(true);
   }, [data]);
+
+  // 核心拉取网络失败/超时自动重试两次（隧道偶发慢或断时不用手动点）；
+  // 成功或手动刷新后计数清零，面板真停了也不会无限重试。
+  const autoRetryRef = useRef(0);
+  const retryTokenRef = useRef("");
+  useEffect(() => {
+    if (data?.ok) {
+      autoRetryRef.current = 0;
+      return;
+    }
+    if (!base || !key || showCreds || panel.isFetching) return;
+    const failed = panel.isError || (data && !data.ok && data.errorKind === "network");
+    if (!failed || autoRetryRef.current >= 2) return;
+    const token = panel.isError ? `err-${panel.errorUpdatedAt}` : `net-${data?.fetchedAt ?? ""}`;
+    if (retryTokenRef.current === token) return;
+    retryTokenRef.current = token;
+    autoRetryRef.current += 1;
+    const timer = window.setTimeout(() => void panel.refetch(), 4000);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, panel.isError, panel.errorUpdatedAt, panel.isFetching, base, key, showCreds]);
+  const manualRefresh = () => {
+    autoRetryRef.current = 0;
+    retryTokenRef.current = "";
+    void panel.refetch();
+  };
 
   // 操作执行：点了立刻有反馈（toast + 该按钮转「执行中」），只锁自己，
   // 不再一个慢操作把全部按钮锁死、点了像没反应。破坏性操作先确认。
@@ -635,7 +681,7 @@ export function App() {
   const fetchStage2 = (only: string[], opts?: { usageHours?: number; balhistDays?: number; agentClient?: string; agentModel?: string }) =>
     Promise.race([
       api.fetchPanel({ base, key, only, usageHours: opts?.usageHours, balhistDays: opts?.balhistDays, agentClient: opts?.agentClient, agentModel: opts?.agentModel }),
-      new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("panel-timeout")), 30000)),
+      new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("panel-timeout")), 68000)),
     ]);
   const [usageHours, setUsageHours] = useState(168);
   const [balhistDays, setBalhistDays] = useState(7);
@@ -812,7 +858,7 @@ export function App() {
           <div className="card pop-in mt-3 p-4 text-center" role="alert">
             <p className="font-semibold text-[var(--bad)]">{panelError}</p>
             <div className="mt-3 flex justify-center gap-2">
-              <button type="button" onClick={() => void panel.refetch()} className="btn-gray rounded-full px-4 py-1.5 text-sm font-medium" style={{ color: "var(--accent)" }}>{t("重试", "Retry")}</button>
+              <button type="button" onClick={manualRefresh} className="btn-gray rounded-full px-4 py-1.5 text-sm font-medium" style={{ color: "var(--accent)" }}>{t("重试", "Retry")}</button>
               <button type="button" onClick={() => setShowCreds(true)} className="btn-gray rounded-full px-4 py-1.5 text-sm font-medium">{t("改地址密码", "Edit address & password")}</button>
             </div>
           </div>
@@ -825,7 +871,7 @@ export function App() {
             <button
               type="button"
               disabled={refreshing || !base}
-              onClick={() => void panel.refetch()}
+              onClick={manualRefresh}
               aria-label={t("刷新", "Refresh")}
               className="btn-gray flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-medium disabled:opacity-50"
             >
@@ -965,7 +1011,7 @@ export function App() {
                   <span className="absolute inline-flex h-full w-full rounded-full opacity-40" style={{ background: data?.ok ? "var(--ok)" : "var(--warn)" }} />
                   <span className="relative inline-flex h-2 w-2 rounded-full" style={{ background: data?.ok ? "var(--ok)" : "var(--warn)" }} />
                 </span>
-                <span className="shrink-0 font-semibold" style={{ color: data?.ok ? "var(--ok)" : "var(--warn)" }}>{data?.ok ? t("已连接", "Connected") : base ? t("未连接", "Not connected") : t("未填写地址", "No address yet")}</span>
+                <span className="shrink-0 font-semibold" style={{ color: data?.ok ? "var(--ok)" : "var(--warn)" }}>{data?.ok ? t("已连接", "Connected") : refreshing ? t("连接中", "Connecting") : base ? t("未连接", "Not connected") : t("未填写地址", "No address yet")}</span>
                 <span className="num min-w-0 truncate text-xs text-[var(--dim)]">{base}</span>
               </div>
               <div className="num mt-1.5 text-xs text-[var(--dim)]">

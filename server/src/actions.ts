@@ -176,9 +176,12 @@ async function panelFetch(
 }
 
 // 通道选择：私有/Tailscale 地址只能走隧道代理，公网地址先直连。
-// 快速路径：全部板块一条连接流水线一次发完（见 privileged.ts），
-// 不探活串行、不分轮、不退避重试——那些叠加就是几十秒的来源。
-const TOTAL_BUDGET_MS = 30000;
+// 快速路径：一条连接流水线一次发完（见 privileged.ts），不探活
+// 串行、不退避重试。预算 58 秒：2027-01-01 实测隧道吞吐骤降时
+// overview 单次 22 秒、balhist（81KB）28~66 秒，旧预算 30 秒 +
+// 客户端 20 秒放弃导致永远未连接；客户端分批拉取且等待 68 秒，
+// 这里给足预算让慢响应完整回来，部分失败仍按板块记错误。
+const TOTAL_BUDGET_MS = 58000;
 
 async function fetchWithFallback(
   ctx: Ctx,

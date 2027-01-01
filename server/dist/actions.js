@@ -6259,7 +6259,7 @@ async function panelFetch(ctx, base, key, path, method, body, useProxy, timeoutM
   });
   return r.ok ? { ok: true, status: r.status, data: r.data } : { ok: false, status: r.status, error: r.error, network: r.network, timedOut: r.timedOut };
 }
-var TOTAL_BUDGET_MS = 30000;
+var TOTAL_BUDGET_MS = 58000;
 async function fetchWithFallback(ctx, base, key, path, method = "GET", body, timeoutMs = 30000) {
   const preferProxy = isPrivateHost(base);
   const first = await panelFetch(ctx, base, key, path, method, body, preferProxy, timeoutMs);
